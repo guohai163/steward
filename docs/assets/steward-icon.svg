@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="960" viewBox="-90 -30 960 960" role="img" aria-labelledby="steward-icon-title">
+  <title id="steward-icon-title">Steward</title>
+  <defs>
+    <linearGradient id="roof-light" x1="17" y1="233" x2="390" y2="18" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0EF4F0"/>
+      <stop offset="1" stop-color="#08C7DD"/>
+    </linearGradient>
+    <linearGradient id="roof-blue" x1="390" y1="18" x2="762" y2="233" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#09BBD6"/>
+      <stop offset="1" stop-color="#009AC9"/>
+    </linearGradient>
+    <linearGradient id="cyan-front" x1="35" y1="246" x2="369" y2="661" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#08D8E1"/>
+      <stop offset="1" stop-color="#008DBE"/>
+    </linearGradient>
+    <linearGradient id="cyan-rim" x1="52" y1="146" x2="432" y2="543" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#73FFF4"/>
+      <stop offset="1" stop-color="#1CA5C9"/>
+    </linearGradient>
+    <linearGradient id="blue-depth" x1="440" y1="131" x2="126" y2="419" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1488A8"/>
+      <stop offset=".52" stop-color="#144E76"/>
+      <stop offset="1" stop-color="#086F90"/>
+    </linearGradient>
+    <linearGradient id="blue-depth-right" x1="390" y1="122" x2="674" y2="302" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#16698E"/>
+      <stop offset="1" stop-color="#164269"/>
+    </linearGradient>
+    <linearGradient id="amber-cap" x1="682" y1="276" x2="769" y2="365" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#AD761F"/>
+      <stop offset="1" stop-color="#FFAB12"/>
+    </linearGradient>
+    <linearGradient id="amber-front" x1="440" y1="657" x2="549" y2="528" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B87824"/>
+      <stop offset="1" stop-color="#FFBD35"/>
+    </linearGradient>
+    <linearGradient id="lower-blue" x1="49" y1="641" x2="403" y2="853" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#008BC2"/>
+      <stop offset="1" stop-color="#469B9C"/>
+    </linearGradient>
+    <linearGradient id="lower-amber" x1="390" y1="831" x2="743" y2="670" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#BC7B25"/>
+      <stop offset="1" stop-color="#FFAB13"/>
+    </linearGradient>
+    <linearGradient id="teal-amber" x1="615" y1="350" x2="755" y2="665" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#439CA6"/>
+      <stop offset=".48" stop-color="#81A487"/>
+      <stop offset="1" stop-color="#DA942C"/>
+    </linearGradient>
+    <linearGradient id="lower-rim" x1="553" y1="412" x2="674" y2="694" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#65A9A9"/>
+      <stop offset=".76" stop-color="#F8CA63"/>
+      <stop offset="1" stop-color="#FFD678"/>
+    </linearGradient>
+    <linearGradient id="center-gold" x1="239" y1="367" x2="386" y2="245" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFC644"/>
+      <stop offset="1" stop-color="#BD862F"/>
+    </linearGradient>
+    <linearGradient id="center-blue" x1="390" y1="225" x2="533" y2="350" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#009FCE"/>
+      <stop offset="1" stop-color="#2695A9"/>
+    </linearGradient>
+    <linearGradient id="check-top" x1="414" y1="486" x2="407" y2="370" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFC746"/>
+      <stop offset=".47" stop-color="#F5B82D"/>
+      <stop offset="1" stop-color="#BE8629"/>
+    </linearGradient>
+    <linearGradient id="check-edge" x1="426" y1="446" x2="432" y2="531" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A46925"/>
+      <stop offset="1" stop-color="#DE921E"/>
+    </linearGradient>
+    <linearGradient id="check-shadow" x1="268" y1="422" x2="389" y2="505" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#527A77"/>
+      <stop offset="1" stop-color="#B88943"/>
+    </linearGradient>
+  </defs>
+
+  <g id="upper-ribbon">
+    <path fill="#107C9D" d="M390 18 762 233V387L390 172 150 310V451L390 590 508 522 464 497 518 439 593 483V570L390 686 17 472V233Z"/>
+    <path fill="url(#blue-depth)" d="M95 278 390 120V172L150 310V451L95 433Z"/>
+    <path fill="url(#blue-depth-right)" d="M390 120 684 278 630 311 390 172Z"/>
+    <path fill="#1B7496" d="M630 311 684 278 674 336Z"/>
+    <path fill="url(#amber-cap)" d="M684 278 762 233V387L674 336V284Z"/>
+    <path fill="#F1B448" d="M674 284 684 278V342L674 336Z"/>
+    <path fill="url(#cyan-front)" d="M17 233 95 278V433L391 601V685L390 686 17 472Z"/>
+    <path fill="url(#roof-light)" d="M390 18V120L95 278 17 233Z"/>
+    <path fill="url(#roof-blue)" d="M390 18 762 233 684 278 390 120Z"/>
+    <path fill="url(#cyan-rim)" d="M390 120 106 285V426L391 590V601L95 433V278Z"/>
+    <path fill="#31C3E0" opacity=".8" d="M390 120 684 278 674 284Z"/>
+    <path fill="#81652E" d="M464 497 518 439 519 528 508 522Z"/>
+    <path fill="url(#amber-cap)" d="M518 439 593 483V570L508 522V450Z"/>
+    <path fill="#E4A645" d="M518 439V528L508 522V450Z"/>
+    <path fill="url(#amber-front)" d="M390 590 508 522 593 570 390 686Z"/>
+    <path fill="#FFCA58" d="M390 590 508 522 518 528 390 601Z"/>
+  </g>
+
+  <g id="lower-ribbon">
+    <path fill="#0D6488" d="M609 340 762 429V667L390 882 17 667V514L390 729 630 590V448L551 403Z"/>
+    <path fill="url(#blue-depth-right)" d="M106 565 390 729 391 780 95 620Z"/>
+    <path fill="#1A7799" d="M106 565 150 590 95 620Z"/>
+    <path fill="url(#amber-cap)" d="M17 514 106 565V617L17 667Z"/>
+    <path fill="#E6AE4F" d="M95 559 106 565V617L95 623Z"/>
+    <path fill="url(#blue-depth-right)" d="M630 448 679 473V617L630 590Z"/>
+    <path fill="url(#blue-depth)" d="M390 729 630 590 684 622 390 789Z"/>
+    <path fill="url(#lower-blue)" d="M17 667 95 623 391 779V881L390 882Z"/>
+    <path fill="url(#lower-amber)" d="M390 779 684 622 762 667 390 882Z"/>
+    <path fill="url(#teal-amber)" d="M609 340 762 429V667L681 622V470L551 403Z"/>
+    <path fill="url(#cyan-rim)" d="M95 623 106 617 390 779Z"/>
+    <path fill="url(#lower-rim)" d="M551 403 684 467V622L390 789V779L674 615V474Z"/>
+  </g>
+
+  <g id="approval-check">
+    <path fill="#147597" d="M390 215 570 319 446 391 390 360 312 405 390 450 573 344 390 541 187 424V332Z"/>
+    <path fill="url(#center-blue)" d="M390 215 570 319 489 366 390 310Z"/>
+    <path fill="url(#blue-depth-right)" d="M390 310 489 366 446 391 390 360Z"/>
+    <path fill="url(#blue-depth)" d="M390 310V360L312 405 271 379Z"/>
+    <path fill="url(#amber-cap)" d="M187 332 271 379V473L187 424Z"/>
+    <path fill="url(#center-gold)" d="M390 215V310L271 379 187 332Z"/>
+    <path fill="#FFD16A" d="M390 300V310L271 379V473L263 468V374Z"/>
+    <path fill="url(#check-shadow)" d="M271 379 390 541 271 473Z"/>
+    <path fill="url(#amber-front)" d="M271 379 391 488 390 541Z"/>
+    <path fill="url(#check-edge)" d="M389 487 573 344 390 541Z"/>
+    <path fill="url(#check-top)" d="M271 379 390 450 573 344 390 489Z"/>
+  </g>
+</svg>

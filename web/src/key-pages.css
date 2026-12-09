@@ -1,0 +1,39 @@
+.key-rules {
+  border: 1px solid var(--border);
+  padding: 7px 14px;
+  margin: 0;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.key-rules legend {
+  font-weight: 600;
+  padding-inline: 4px;
+}
+.key-rules p,
+.key-context {
+  color: #73677c;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.key-form-error {
+  color: #a82c42;
+  font-size: 12px;
+}
+.key-result .notice {
+  margin-bottom: 8px;
+}
+.key-result {
+  font-size: 12px;
+}
+.key-scope,
+.key-name {
+  max-width: 220px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.key-action-links {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+}
