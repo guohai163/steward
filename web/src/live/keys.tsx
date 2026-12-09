@@ -28,10 +28,15 @@ import { Feedback, Table } from "./shared";
 import type { LiveProps } from "./workspace";
 
 export function LiveKeys(props: LiveProps) {
-  const { buckets, revision, refresh } = props;
+  const { revision, refresh } = props;
+  const buckets = props.buckets.filter((b) => b.enabled && !!b.access);
   const keys = useResource<{ keys: ServerKey[] }>("/keys", revision);
   const [params] = useSearchParams();
   const [creating, setCreating] = useState(!!params.get("bucketId"));
+  const [editing, setEditing] = useState<ServerKey>();
+  const [detail, setDetail] = useState<ServerKey>();
+  const [probe, setProbe] = useState<ServerKey>();
+  const [connection, setConnection] = useState<ServerKey>();
   const [issued, setIssued] = useState<IssuedCredential>();
   const [revoke, setRevoke] = useState<ServerKey>();
   const action = useAction();
@@ -39,7 +44,7 @@ export function LiveKeys(props: LiveProps) {
     <>
       <PageHeader
         title="访问 Key"
-        description="每个 Key 绑定一个桶或子目录。文件传输使用限时授权。"
+        description="每个 Key 绑定一个桶或子目录。S3 客户端使用签名请求，Web 端使用单次票据。"
       >
         <button
           className="primary"
@@ -50,7 +55,15 @@ export function LiveKeys(props: LiveProps) {
         </button>
       </PageHeader>
       <Table
-        headers={["Key / 备注", "授权范围", "权限", "到期时间", "状态", "操作"]}
+        headers={[
+          "Key / 备注",
+          "授权范围",
+          "权限 / 协议",
+          "上传审核",
+          "到期时间",
+          "状态",
+          "操作",
+        ]}
         error={keys.error}
         loading={!keys.data}
         empty={!keys.data?.keys?.length ? "尚未创建访问 Key" : undefined}
@@ -65,7 +78,19 @@ export function LiveKeys(props: LiveProps) {
               {buckets.find((b) => b.id === key.bucketId)?.name ?? key.bucketId}
               /{key.prefix}
             </td>
-            <td>{accessModeLabels[key.mode]}</td>
+            <td>
+              {accessModeLabels[key.mode]}
+              <small className="cell-small">
+                {key.protocol === "s3" ? "S3" : "HTTP POST"}
+              </small>
+            </td>
+            <td>
+              {key.mode === "read"
+                ? "—"
+                : key.inspection === "ai"
+                  ? "AI + 关键词"
+                  : "文件头"}
+            </td>
             <td>{new Date(key.expiresAt).toLocaleString()}</td>
             <td>
               <Badge tone={keyActive(key) ? "success" : "neutral"}>
@@ -74,13 +99,23 @@ export function LiveKeys(props: LiveProps) {
             </td>
             <td>
               <div className="button-row">
+                <button onClick={() => setDetail(key)}>详情</button>
                 {keyActive(key) && (
                   <>
-                    <Link
-                      to={"/live/transfer?keyId=" + encodeURIComponent(key.id)}
-                    >
-                      传输文件
-                    </Link>
+                    {key.protocol === "s3" ? (
+                      <button onClick={() => setConnection(key)}>
+                        S3 接入
+                      </button>
+                    ) : (
+                      <Link
+                        to={
+                          "/live/transfer?keyId=" + encodeURIComponent(key.id)
+                        }
+                      >
+                        传输文件
+                      </Link>
+                    )}
+                    <button onClick={() => setEditing(key)}>编辑</button>
                     <button onClick={() => setRevoke(key)}>撤销</button>
                   </>
                 )}
@@ -92,17 +127,105 @@ export function LiveKeys(props: LiveProps) {
           </tr>
         ))}
       </Table>
-      {creating && buckets.length > 0 && (
+      {(creating || editing) && buckets.length > 0 && (
         <IssueKey
           {...props}
+          buckets={buckets}
+          existing={editing}
           initialBucket={params.get("bucketId") ?? ""}
-          close={() => setCreating(false)}
+          close={() => {
+            setCreating(false);
+            setEditing(undefined);
+          }}
           issued={(value) => {
             setIssued(value);
             setCreating(false);
             refresh();
           }}
         />
+      )}
+      {detail && (
+        <Modal title="访问 Key 详情" onClose={() => setDetail(undefined)}>
+          <div className="modal-body">
+            <dl className="details">
+              {Object.entries({
+                "Key ID": detail.id,
+                备注: detail.note,
+                授权范围:
+                  (buckets.find((b) => b.id === detail.bucketId)?.name ??
+                    detail.bucketId) +
+                  "/" +
+                  detail.prefix,
+                权限: accessModeLabels[detail.mode],
+                协议: detail.protocol === "s3" ? "S3" : "HTTP POST",
+                上传审核:
+                  detail.mode === "read"
+                    ? "—"
+                    : detail.inspection === "ai"
+                      ? "AI + 关键词"
+                      : "文件头",
+                规则:
+                  (detail.inspection === "ai"
+                    ? detail.promptIds
+                    : detail.ruleIds
+                  )?.join("、") || "—",
+                过期时间: new Date(detail.expiresAt).toLocaleString(),
+              }).map(([k, v]) => (
+                <div className="detail-pair" key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          <div className="modal-footer">
+            <Link
+              className="button"
+              to={"/live/audits?keyId=" + encodeURIComponent(detail.id)}
+            >
+              操作记录
+            </Link>
+            <button
+              className="primary"
+              onClick={() => {
+                setProbe(detail);
+                setDetail(undefined);
+              }}
+            >
+              验证请求
+            </button>
+          </div>
+        </Modal>
+      )}
+      {probe && <KeyProbe entry={probe} close={() => setProbe(undefined)} />}
+      {connection && (
+        <Modal title="S3 客户端接入" onClose={() => setConnection(undefined)}>
+          <div className="modal-body">
+            <Field label="Endpoint">
+              <input
+                readOnly
+                value={new URL("/s3", window.location.origin).href}
+              />
+            </Field>
+            <Field label="存储桶">
+              <input
+                readOnly
+                value={
+                  buckets.find((b) => b.id === connection.bucketId)?.name ??
+                  connection.bucketId
+                }
+              />
+            </Field>
+            <p>
+              使用路径寻址和 AWS Signature V4 签名。凭据为该 Key 的 ID
+              与签发时保存的 Secret。
+              {connection.prefix && "限定目录为 " + connection.prefix + "/。"}
+            </p>
+          </div>
+          <div className="modal-footer">
+            <button onClick={() => setConnection(undefined)}>关闭</button>
+          </div>
+        </Modal>
       )}
       {issued && (
         <SecretDialog
@@ -140,46 +263,96 @@ function IssueKey({
   buckets,
   revision,
   initialBucket,
+  existing,
   close,
   issued,
+  refresh,
 }: LiveProps & {
   initialBucket: string;
+  existing?: ServerKey;
   close: () => void;
   issued: (credential: IssuedCredential) => void;
 }) {
-  const [bid, setBid] = useState(initialBucket);
+  const [bid, setBid] = useState(existing?.bucketId ?? initialBucket);
   const bucket = buckets.find((b) => b.id === bid) ?? buckets[0];
-  const [requested, setRequested] = useState<AccessMode>("read");
-  const mode = bucket.access === "readwrite" ? requested : bucket.access;
+  const [requested, setRequested] = useState<AccessMode>(
+    existing?.mode ?? "read",
+  );
+  const mode =
+    existing?.mode ??
+    (bucket.access === "readwrite" ? requested : bucket.access);
+  const [protocol, setProtocol] = useState<ServerKey["protocol"]>(
+    existing?.protocol ?? "post",
+  );
+  const [inspection, setInspection] = useState<"header" | "ai">(
+    existing?.inspection === "ai" ? "ai" : "header",
+  );
+  const [ids, setIds] = useState<string[]>(
+    existing?.inspection === "ai"
+      ? (existing?.promptIds ?? [])
+      : (existing?.ruleIds ?? []),
+  );
   const rules = useResource<{ rules: ServerRule[] }>("/rules", revision);
-  const [ids, setIds] = useState<string[]>([]);
+  const prompts = useResource<{
+    prompts: { id: string; name: string; enabled: boolean }[];
+  }>("/prompts", revision);
+  const candidates =
+    inspection === "ai" ? prompts.data?.prompts : rules.data?.rules;
+  const available = (candidates ?? []).filter((row) => row.enabled);
+  const pendingRules = !candidates && mode !== "read";
   const action = useAction();
-  const available = rules.data?.rules?.filter((rule) => rule.enabled) ?? [];
+  const complete = () => {
+    if (!action.busy) close();
+  };
+  const initialTime = existing
+    ? localDateInput(new Date(existing.expiresAt))
+    : undefined;
   return (
     <Modal
-      title="创建 HTTP POST 访问 Key"
-      onClose={() => {
-        if (!action.busy) close();
-      }}
+      title={existing ? "编辑 Key 配置" : "创建访问 Key"}
+      onClose={complete}
     >
       <Form
         onSubmit={(form) =>
           void action.run(async () => {
-            if (mode !== "read" && !ids.length)
-              throw new Error("请至少选择一种允许上传的文件头。");
+            if (
+              mode !== "read" &&
+              (!ids.length ||
+                ids.some((id) => !available.some((r) => r.id === id)))
+            )
+              throw new Error(
+                "请至少选择一条可用的审核规则，并取消不可用的规则。",
+              );
+            const expiration = String(form.get("expiresAt"));
+            const mutable = {
+              expiresAt:
+                existing && expiration === initialTime
+                  ? existing.expiresAt
+                  : new Date(expiration).toISOString(),
+              note: String(form.get("note")).trim(),
+              inspection: mode === "read" ? "" : inspection,
+              ruleIds: mode !== "read" && inspection === "header" ? ids : [],
+              promptIds: mode !== "read" && inspection === "ai" ? ids : [],
+            };
+            if (existing) {
+              await api(
+                "/keys/" + encodeURIComponent(existing.id),
+                "PUT",
+                mutable,
+              );
+              close();
+              refresh();
+              return;
+            }
             const result = await api<{ key: ServerKey; secret: string }>(
               "/keys",
               "POST",
               {
+                ...mutable,
                 bucketId: bucket.id,
                 prefix: String(form.get("prefix")).trim(),
                 mode,
-                protocol: "post",
-                ruleIds: mode === "read" ? [] : ids,
-                expiresAt: new Date(
-                  String(form.get("expiresAt")),
-                ).toISOString(),
-                note: String(form.get("note")).trim(),
+                protocol,
               },
             );
             issued({ id: result.key.id, secret: result.secret });
@@ -188,83 +361,221 @@ function IssueKey({
       >
         <div className="modal-body">
           <Field label="备注">
-            <input name="note" required maxLength={200} />
+            <input
+              required
+              name="note"
+              maxLength={200}
+              defaultValue={existing?.note}
+            />
           </Field>
-          <Field label="存储桶">
-            <select value={bucket.id} onChange={(e) => setBid(e.target.value)}>
-              {buckets.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="子目录" hint="留空授权整个桶，填写路径可限定子目录。">
-            <input name="prefix" placeholder="如 products/images" />
-          </Field>
-          <Field label="Key 权限">
-            <select
-              value={mode}
-              onChange={(e) => setRequested(e.target.value as AccessMode)}
-            >
-              {Object.entries(accessModeLabels)
-                .filter(
-                  ([v]) => bucket.access === "readwrite" || bucket.access === v,
-                )
-                .map(([v, label]) => (
-                  <option key={v} value={v}>
-                    {label}
+          <div className="form-grid">
+            <Field label="存储桶">
+              <select
+                value={bucket.id}
+                disabled={!!existing}
+                onChange={(e) => setBid(e.target.value)}
+              >
+                {buckets.map((b) => (
+                  <option value={b.id} key={b.id}>
+                    {b.name}
                   </option>
                 ))}
-            </select>
-          </Field>
+              </select>
+            </Field>
+            <Field label="子目录" hint="留空授权整个桶。">
+              <input
+                name="prefix"
+                disabled={!!existing}
+                defaultValue={existing?.prefix}
+                placeholder="products/images"
+              />
+            </Field>
+          </div>
+          <div className="form-grid">
+            <Field label="Key 权限">
+              <select
+                disabled={!!existing}
+                value={mode}
+                onChange={(e) => setRequested(e.target.value as AccessMode)}
+              >
+                {Object.entries(accessModeLabels)
+                  .filter(
+                    ([v]) =>
+                      bucket.access === "readwrite" ||
+                      bucket.access === v ||
+                      existing?.mode === v,
+                  )
+                  .map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <Field label="协议">
+              <select
+                disabled={!!existing}
+                value={protocol}
+                onChange={(e) =>
+                  setProtocol(e.target.value as ServerKey["protocol"])
+                }
+              >
+                <option value="post">HTTP POST · Web 端</option>
+                <option value="s3">S3 · 服务端</option>
+              </select>
+            </Field>
+          </div>
           <Field label="过期时间">
             <input
               type="datetime-local"
-              required
               name="expiresAt"
               min={localDateInput(new Date())}
-              defaultValue={localDateInput(
-                new Date(Date.now() + 30 * 86400000),
-              )}
+              required
+              defaultValue={
+                initialTime ??
+                localDateInput(new Date(Date.now() + 30 * 86400000))
+              }
             />
           </Field>
           {mode !== "read" && (
-            <fieldset>
-              <legend>允许的文件头</legend>
-              {available.map((rule) => (
-                <Toggle
-                  key={rule.id}
-                  label={rule.name + " · " + rule.mime}
-                  checked={ids.includes(rule.id)}
-                  onChange={(on) =>
-                    setIds((prev) =>
-                      on
-                        ? [...prev, rule.id]
-                        : prev.filter((id) => id !== rule.id),
-                    )
-                  }
-                />
-              ))}
-              {!available.length && (
-                <p>
-                  {rules.error ||
-                    (rules.data
-                      ? "请联系管理员启用文件头规则。"
-                      : "正在加载规则…")}
-                </p>
-              )}
-            </fieldset>
+            <>
+              <Field label="上传审核机制">
+                <select
+                  value={inspection}
+                  onChange={(e) => {
+                    setInspection(e.target.value as "header" | "ai");
+                    setIds([]);
+                  }}
+                >
+                  <option value="header">文件头审核</option>
+                  <option value="ai">AI + 关键词审核</option>
+                </select>
+              </Field>
+              <fieldset>
+                <legend>
+                  {inspection === "ai" ? "审核提示词" : "允许的文件头"}
+                </legend>
+                {available.map((row) => (
+                  <Toggle
+                    label={row.name}
+                    key={row.id}
+                    checked={ids.includes(row.id)}
+                    onChange={(on) =>
+                      setIds((prev) =>
+                        on
+                          ? [...prev, row.id]
+                          : prev.filter((id) => id !== row.id),
+                      )
+                    }
+                  />
+                ))}
+                {!pendingRules &&
+                  ids
+                    .filter((id) => !available.some((r) => r.id === id))
+                    .map((id) => (
+                      <Toggle
+                        key={id}
+                        label={
+                          (candidates?.find((r) => r.id === id)?.name ?? id) +
+                          "（已停用）"
+                        }
+                        checked
+                        onChange={() =>
+                          setIds((prev) => prev.filter((v) => v !== id))
+                        }
+                      />
+                    ))}
+                {!available.length && (
+                  <p>
+                    {(inspection === "ai" ? prompts.error : rules.error) ||
+                      (pendingRules
+                        ? "正在加载规则…"
+                        : "暂无可用规则，请联系管理员配置。")}
+                  </p>
+                )}
+              </fieldset>
+            </>
           )}
           <Feedback {...action} />
         </div>
         <SaveBar
-          onClose={() => {
-            if (!action.busy) close();
-          }}
-          busy={action.busy}
-          text="签发 Key"
+          onClose={complete}
+          busy={action.busy || pendingRules}
+          text={existing ? "保存配置" : "签发 Key"}
         />
+      </Form>
+    </Modal>
+  );
+}
+
+function KeyProbe({ entry, close }: { entry: ServerKey; close: () => void }) {
+  const [op, setOp] = useState(entry.mode === "read" ? "download" : "upload");
+  const [result, setResult] = useState<{ result: string; detail: string }>();
+  const action = useAction();
+  return (
+    <Modal title="验证 Key 请求" onClose={close}>
+      <Form
+        onSubmit={(data) =>
+          void action.run(async () => {
+            setResult(undefined);
+            setResult(
+              await api<{ result: string; detail: string }>(
+                "/keys/" + entry.id + "/check",
+                "POST",
+                {
+                  operation: op,
+                  protocol: data.get("protocol"),
+                  path: data.get("path"),
+                  headerHex: String(data.get("hex") ?? ""),
+                  text: String(data.get("text") ?? ""),
+                },
+              ),
+            );
+          })
+        }
+      >
+        <div className="modal-body">
+          <Notice>
+            验证会按当前授权和审核配置写入操作记录。此操作仅检查请求。
+          </Notice>
+          <Field label="接入协议">
+            <select name="protocol" defaultValue={entry.protocol}>
+              <option value="s3">S3</option>
+              <option value="post">HTTP POST</option>
+            </select>
+          </Field>
+          <Field label="操作">
+            <select value={op} onChange={(e) => setOp(e.target.value)}>
+              <option value="upload">上传</option>
+              <option value="download">下载</option>
+            </select>
+          </Field>
+          <Field label="对象路径">
+            <input
+              required
+              name="path"
+              defaultValue={(entry.prefix ? entry.prefix + "/" : "") + "sample"}
+            />
+          </Field>
+          {op === "upload" &&
+            (entry.inspection === "ai" ? (
+              <Field label="核查文本">
+                <textarea name="text" />
+              </Field>
+            ) : (
+              <Field label="文件头（十六进制）">
+                <input name="hex" placeholder="例如，89 50 4E 47 0D 0A 1A 0A" />
+              </Field>
+            ))}
+          {result && (
+            <Notice warning={result.result !== "success"}>
+              {result.result === "success" ? "验证通过" : "已拦截"} ·{" "}
+              {result.detail}
+            </Notice>
+          )}
+          <Feedback {...action} />
+        </div>
+        <SaveBar busy={action.busy} text="执行验证" onClose={close} />
       </Form>
     </Modal>
   );
@@ -280,7 +591,8 @@ export function LiveTransfers({ revision, buckets, refresh }: LiveProps) {
   );
   const possible = (keys.data?.keys ?? []).filter((key) => {
     const bucket = buckets.find((b) => b.id === key.bucketId);
-    if (!keyActive(key) || !bucket) return false;
+    if (key.protocol !== "post" || !keyActive(key) || !bucket?.enabled)
+      return false;
     if (
       params.get("bucketId") &&
       (key.bucketId !== params.get("bucketId") ||

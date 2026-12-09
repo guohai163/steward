@@ -17,13 +17,15 @@ import (
 )
 
 type keyDraft struct {
-	BucketID  string    `json:"bucketId"`
-	Prefix    string    `json:"prefix"`
-	Mode      string    `json:"mode"`
-	Protocol  string    `json:"protocol"`
-	RuleIDs   []string  `json:"ruleIds"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	Note      string    `json:"note"`
+	Inspection string    `json:"inspection,omitempty"`
+	PromptIDs  []string  `json:"promptIds,omitempty"`
+	BucketID   string    `json:"bucketId"`
+	Prefix     string    `json:"prefix"`
+	Mode       string    `json:"mode"`
+	Protocol   string    `json:"protocol"`
+	RuleIDs    []string  `json:"ruleIds"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	Note       string    `json:"note"`
 }
 type Key struct {
 	keyDraft
@@ -64,8 +66,8 @@ func (s *Server) registerKeys(mux *http.ServeMux) {
 		if in.Note == "" || len(in.Note) > 512 || !in.ExpiresAt.After(time.Now()) {
 			return nil, bad(400, "请填写用途及将来的过期时间。")
 		}
-		if in.Protocol != "post" {
-			return nil, bad(400, "当前服务支持 HTTP POST 接入。")
+		if in.Protocol != "post" && in.Protocol != "s3" {
+			return nil, bad(400, "请选择 HTTP POST 或 S3 协议。")
 		}
 		prefix := strings.TrimSpace(in.Prefix)
 		in.Prefix = strings.TrimSuffix(prefix, "/")
@@ -86,7 +88,7 @@ func (s *Server) registerKeys(mux *http.ServeMux) {
 			return nil, bad(403, "Key 权限超出账户的桶授权。")
 		}
 		if allows(in.Mode, true) {
-			if _, err := headers(st, in.RuleIDs); err != nil {
+			if err := validateUploadPolicy(st, in); err != nil {
 				return nil, err
 			}
 		} else {
@@ -95,8 +97,47 @@ func (s *Server) registerKeys(mux *http.ServeMux) {
 		key := Key{keyDraft: in, ID: "STW" + newID(), CreatedAt: time.Now().UTC(), OwnerID: u.ID}
 		secret := rand.Text() + rand.Text()
 		st.Keys[key.ID] = key
-		st.SecretHashes[key.ID] = digest(secret)
+		if in.Protocol == "s3" {
+			st.S3Secrets[key.ID] = secret
+		} else {
+			st.SecretHashes[key.ID] = digest(secret)
+		}
 		return issuedKey{key, secret}, nil
+	})
+	s.handle(mux, "PUT /api/v1/keys/{id}", false, func(r *http.Request, u auth.User, st *State) (any, error) {
+		key, ok := st.Keys[r.PathValue("id")]
+		if !ok || key.OwnerID != u.ID {
+			return nil, bad(404, "Key 不存在。")
+		}
+		if key.RevokedAt != nil || !time.Now().Before(key.ExpiresAt) {
+			return nil, bad(409, "只能更改有效的 Key。")
+		}
+		var patch struct {
+			Note               string
+			ExpiresAt          time.Time
+			Inspection         string
+			RuleIDs, PromptIDs []string
+		}
+		if err := decode(r, &patch); err != nil {
+			return nil, err
+		}
+		mode := effective(st, u, st.Buckets[key.BucketID])
+		if allows(key.Mode, true) && !allows(mode, true) || allows(key.Mode, false) && !allows(mode, false) {
+			return nil, bad(403, "当前桶授权不足。")
+		}
+		key.Note = strings.TrimSpace(patch.Note)
+		if key.Note == "" || len(key.Note) > 512 || !patch.ExpiresAt.After(time.Now()) {
+			return nil, bad(400, "请填写用途和有效的过期时间。")
+		}
+		key.ExpiresAt = patch.ExpiresAt
+		key.Inspection, key.RuleIDs, key.PromptIDs = patch.Inspection, patch.RuleIDs, patch.PromptIDs
+		if allows(key.Mode, true) {
+			if err := validateUploadPolicy(st, key.keyDraft); err != nil {
+				return nil, err
+			}
+		}
+		st.Keys[key.ID] = key
+		return key, nil
 	})
 	s.handle(mux, "DELETE /api/v1/keys/{id}", false, func(r *http.Request, u auth.User, st *State) (any, error) {
 		id := r.PathValue("id")
@@ -109,6 +150,7 @@ func (s *Server) registerKeys(mux *http.ServeMux) {
 			key.RevokedAt = &now
 			st.Keys[id] = key
 			delete(st.SecretHashes, id)
+			delete(st.S3Secrets, id)
 		}
 		return nil, nil
 	})
@@ -134,6 +176,7 @@ func headers(st *State, ids []string) ([]objects.HeaderRule, error) {
 }
 
 type ticketRequest struct {
+	Protocol  string `json:"-"`
 	KeyID     string `json:"keyId"`
 	Path      string `json:"path"`
 	Operation string `json:"operation"`
@@ -147,6 +190,13 @@ func (s *Server) authorize(st *State, req ticketRequest) (Key, error) {
 	k, ok := st.Keys[req.KeyID]
 	if !ok || k.RevokedAt != nil || !time.Now().Before(k.ExpiresAt) {
 		return Key{}, bad(403, "Key 无效、已撤销或已过期。")
+	}
+	protocol := req.Protocol
+	if protocol == "" {
+		protocol = "post"
+	}
+	if k.Protocol != protocol {
+		return Key{}, bad(403, "接入协议与 Key 不符。")
 	}
 	if !validPath(req.Path) {
 		return Key{}, bad(400, "对象路径无效。")
@@ -164,7 +214,7 @@ func (s *Server) authorize(st *State, req ticketRequest) (Key, error) {
 		return Key{}, bad(403, "缺少对象访问权限。")
 	}
 	if write {
-		if _, err := headers(st, k.RuleIDs); err != nil {
+		if err := validateUploadPolicy(st, k.keyDraft); err != nil {
 			return Key{}, err
 		}
 	}
@@ -195,15 +245,15 @@ func (s *Server) createTicket(r *http.Request, in ticketRequest) (string, time.T
 		id, secret, authOK := r.BasicAuth()
 		expected := s.state.SecretHashes[in.KeyID]
 		if !authOK || !ok || id != key.ID || subtle.ConstantTimeCompare([]byte(digest(secret)), []byte(expected)) != 1 {
-			return "", zero, bad(401, "Key 凭据无效。")
+			return "", zero, s.rejectLocked(event(r, "", "ticket.denied", "tickets", ""), bad(401, "Key 凭据无效。"))
 		}
 	} else {
 		user, loggedIn := s.auth.Current(r)
 		if !loggedIn {
-			return "", zero, bad(401, "请登录或提供 Key 凭据。")
+			return "", zero, s.rejectLocked(event(r, "", "ticket.denied", "tickets", ""), bad(401, "请登录或提供 Key 凭据。"))
 		}
 		if !ok || user.ID != key.OwnerID {
-			return "", zero, bad(404, "Key 不存在。")
+			return "", zero, s.rejectLocked(event(r, user.ID, "ticket.denied", "tickets", ""), bad(404, "Key 不存在。"))
 		}
 	}
 	ev := event(r, key.OwnerID, "ticket."+in.Operation, in.Path, key.ID)
@@ -237,4 +287,17 @@ func (s *Server) rejectLocked(ev Event, reason error) error {
 		return err
 	}
 	return reason
+}
+
+func validateUploadPolicy(st *State, key keyDraft) error {
+	switch key.Inspection {
+	case "ai":
+		_, err := selectedAI(st, key.PromptIDs)
+		return err
+	case "header", "":
+		_, err := headers(st, key.RuleIDs)
+		return err
+	default:
+		return bad(400, "未知上传审核策略。")
+	}
 }

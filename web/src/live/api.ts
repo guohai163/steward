@@ -15,13 +15,27 @@ export interface ServerBucket {
   quota: number;
   used?: number;
   count?: number;
-  mode: "local";
+  mode: "local" | "remote";
+  enabled: boolean;
+  description?: string;
+  diskId?: string;
+  localPath?: string;
+  endpoint?: string;
+  region?: string;
+  physicalBucket?: string;
+  credentialSet?: boolean;
+  indexMinutes?: number;
+  indexStatus?: string;
+  lastIndexedAt?: string;
+  indexError?: string;
   access: AccessMode;
 }
 export interface ServerFile {
+  inspection?: "passed" | "indexed" | "pending" | "blocked";
   path: string;
   size: number;
   hash: string;
+  etag?: string;
   mime: string;
   createdAt: string;
 }
@@ -30,7 +44,9 @@ export interface ServerKey {
   bucketId: string;
   prefix: string;
   mode: AccessMode;
-  protocol: "post";
+  protocol: "post" | "s3";
+  inspection?: "header" | "ai";
+  promptIds?: string[];
   ruleIds: string[];
   expiresAt: string;
   note: string;
@@ -98,6 +114,7 @@ export async function api<T = void>(
 export function useResource<T>(
   path: string,
   revision = 0,
+  retainOnRefresh = false,
 ): { data?: T; error?: string } {
   const [state, setState] = useState<{
     path: string;
@@ -118,7 +135,10 @@ export function useResource<T>(
       });
     return () => controller.abort();
   }, [path, revision]);
-  return state?.path === path && state.revision === revision ? state : {};
+  return state?.path === path &&
+    (state.revision === revision || retainOnRefresh)
+    ? state
+    : {};
 }
 export function useAction() {
   const [busy, setBusy] = useState(false);

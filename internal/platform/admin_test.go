@@ -63,20 +63,20 @@ func TestBucketGrantsApplyToListingAndRead(t *testing.T) {
 		}
 	}
 	assertBucket("write")
-	if _, err := listFiles(req, member, st); err == nil {
+	if _, err := (&Server{}).directory(req, member, st); err == nil {
 		t.Fatal("write-only grant allowed listing files")
 	}
 	if _, err := s.setGrant(adminReq("PUT", id, `{"groupId":"ops","mode":"read"}`), admin, st); err != nil {
 		t.Fatal(err)
 	}
 	assertBucket("readwrite")
-	if _, err := listFiles(req, member, st); err != nil {
+	if _, err := (&Server{}).directory(req, member, st); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.setGrant(adminReq("PUT", id, `{"groupId":"ops","mode":"none"}`), admin, st); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listFiles(req, member, st); err == nil {
+	if _, err := (&Server{}).directory(req, member, st); err == nil {
 		t.Fatal("revoked grant remained effective")
 	}
 }

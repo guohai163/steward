@@ -7,22 +7,39 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"steward/internal/auth"
 )
 
 type Bucket struct {
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	Quota       int64             `json:"quota"`
-	Grants      map[string]string `json:"grants"`
-	GroupGrants map[string]string `json:"groupGrants"`
+	Mode             string            `json:"mode,omitempty"`
+	Description      string            `json:"description,omitempty"`
+	Disabled         bool              `json:"disabled,omitempty"`
+	DiskID           string            `json:"diskId,omitempty"`
+	LocalPath        string            `json:"localPath,omitempty"`
+	Endpoint         string            `json:"endpoint,omitempty"`
+	Region           string            `json:"region,omitempty"`
+	PhysicalBucket   string            `json:"physicalBucket,omitempty"`
+	AccessKey        string            `json:"accessKey,omitempty"`
+	SecretKey        string            `json:"secretKey,omitempty"`
+	IndexMinutes     int               `json:"indexMinutes,omitempty"`
+	IndexStatus      string            `json:"indexStatus,omitempty"`
+	LastIndexedAt    *time.Time        `json:"lastIndexedAt,omitempty"`
+	LastIndexAttempt *time.Time        `json:"lastIndexAttempt,omitempty"`
+	IndexError       string            `json:"indexError,omitempty"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Quota            int64             `json:"quota"`
+	Grants           map[string]string `json:"grants"`
+	GroupGrants      map[string]string `json:"groupGrants"`
 }
 type Group struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	MemberIDs []string `json:"memberIds"`
+	Permissions []string `json:"permissions"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	MemberIDs   []string `json:"memberIds"`
 }
 type Rule struct {
 	ID        string `json:"id"`
@@ -49,10 +66,11 @@ func defaultRules() map[string]Rule {
 
 func (s *Server) registerAdmin(mux *http.ServeMux) {
 	s.handle(mux, "GET /api/v1/buckets", false, listBuckets)
-	s.handle(mux, "POST /api/v1/buckets", true, createBucket)
+	s.handle(mux, "POST /api/v1/buckets", true, s.createManagedBucket)
+	s.registerBucketStorage(mux)
 	s.handle(mux, "GET /api/v1/buckets/{id}/grants", true, listGrants)
 	s.handle(mux, "PUT /api/v1/buckets/{id}/grants", true, s.setGrant)
-	s.handle(mux, "GET /api/v1/buckets/{id}/files", false, listFiles)
+	s.handle(mux, "GET /api/v1/buckets/{id}/files", false, s.directory)
 	s.handle(mux, "GET /api/v1/groups", true, listGroups)
 	s.handle(mux, "POST /api/v1/groups", true, s.saveGroup)
 	s.handle(mux, "PUT /api/v1/groups/{id}", true, s.saveGroup)
@@ -62,17 +80,35 @@ func (s *Server) registerAdmin(mux *http.ServeMux) {
 }
 
 type bucketView struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Quota  int64  `json:"quota"`
-	Used   *int64 `json:"used,omitempty"`
-	Count  *int   `json:"count,omitempty"`
-	Mode   string `json:"mode"`
-	Access string `json:"access"`
+	Enabled        bool       `json:"enabled"`
+	Description    string     `json:"description"`
+	DiskID         string     `json:"diskId,omitempty"`
+	LocalPath      string     `json:"localPath,omitempty"`
+	Endpoint       string     `json:"endpoint,omitempty"`
+	Region         string     `json:"region,omitempty"`
+	PhysicalBucket string     `json:"physicalBucket,omitempty"`
+	CredentialSet  bool       `json:"credentialSet,omitempty"`
+	IndexMinutes   int        `json:"indexMinutes,omitempty"`
+	IndexStatus    string     `json:"indexStatus,omitempty"`
+	LastIndexedAt  *time.Time `json:"lastIndexedAt,omitempty"`
+	IndexError     string     `json:"indexError,omitempty"`
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	Quota          int64      `json:"quota"`
+	Used           *int64     `json:"used,omitempty"`
+	Count          *int       `json:"count,omitempty"`
+	Mode           string     `json:"mode"`
+	Access         string     `json:"access"`
 }
 
 func bucketSummary(b Bucket, files map[string]File, mode string) bucketView {
 	view := bucketView{ID: b.ID, Name: b.Name, Quota: b.Quota, Access: mode, Mode: "local"}
+	view.Enabled, view.Description = !b.Disabled, b.Description
+	if b.Mode == "remote" {
+		view.Mode = b.Mode
+		view.IndexStatus = b.IndexStatus
+		view.LastIndexedAt = b.LastIndexedAt
+	}
 	if allows(mode, false) {
 		count := len(files)
 		var used int64
@@ -84,12 +120,23 @@ func bucketSummary(b Bucket, files map[string]File, mode string) bucketView {
 	return view
 }
 
-func listBuckets(_ *http.Request, user auth.User, st *State) (any, error) {
+func listBuckets(r *http.Request, user auth.User, st *State) (any, error) {
+	manage := r.URL.Query().Get("manage") == "true"
+	if manage && !hasMenu(st, user, "buckets") {
+		return nil, bad(403, "需要桶管理权限。")
+	}
 	items := make([]bucketView, 0, len(st.Buckets))
 	for _, b := range st.Buckets {
 		access := effective(st, user, b)
-		if access != "" {
-			items = append(items, bucketSummary(b, st.Files[b.ID], access))
+		if !manage && b.Disabled {
+			continue
+		}
+		if access != "" || manage {
+			view := bucketSummary(b, st.Files[b.ID], access)
+			if manage || user.Role == "admin" {
+				adminBucketFields(&view, b)
+			}
+			items = append(items, view)
 		}
 	}
 	slices.SortFunc(items, func(a, b bucketView) int { return strings.Compare(a.Name, b.Name) })
@@ -99,45 +146,7 @@ func listBuckets(_ *http.Request, user auth.User, st *State) (any, error) {
 var bucketNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 
 func createBucket(r *http.Request, _ auth.User, st *State) (any, error) {
-	var in struct {
-		Name  string `json:"name"`
-		Quota int64  `json:"quota"`
-	}
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	name := strings.TrimSpace(in.Name)
-	if !bucketNamePattern.MatchString(name) {
-		return nil, bad(400, "桶名称须为 3–63 位小写字母、数字、点或短横线，首尾须为字母或数字。")
-	}
-	if in.Quota < 0 {
-		return nil, bad(400, "桶配额不能为负数。")
-	}
-	for _, b := range st.Buckets {
-		if b.Name == name {
-			return nil, bad(409, "桶名称已存在。")
-		}
-	}
-	b := Bucket{ID: newID(), Name: name, Quota: in.Quota, Grants: map[string]string{}, GroupGrants: map[string]string{}}
-	st.Buckets[b.ID] = b
-	st.Files[b.ID] = map[string]File{}
-	return bucketSummary(b, nil, "readwrite"), nil
-}
-
-func listFiles(r *http.Request, user auth.User, st *State) (any, error) {
-	b, ok := st.Buckets[r.PathValue("id")]
-	if !ok {
-		return nil, bad(404, "存储桶不存在。")
-	}
-	if !allows(effective(st, user, b), false) {
-		return nil, bad(403, "没有读取此桶的权限。")
-	}
-	files := make([]File, 0, len(st.Files[b.ID]))
-	for _, file := range st.Files[b.ID] {
-		files = append(files, file)
-	}
-	slices.SortFunc(files, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
-	return map[string]any{"files": files}, nil
+	return saveBucketConfig(r, st, "")
 }
 
 func listGrants(r *http.Request, _ auth.User, st *State) (any, error) {
@@ -182,6 +191,15 @@ func (s *Server) setGrant(r *http.Request, user auth.User, st *State) (any, erro
 	} else if _, ok := s.auth.User(in.UserID); !ok {
 		return nil, bad(404, "用户不存在。")
 	}
+	if user.Role != "admin" {
+		menu := "users"
+		if in.GroupID != "" {
+			menu = "groups"
+		}
+		if !hasMenu(st, user, menu) || !canDelegate(effective(st, user, b), grants[target], in.Mode) {
+			return nil, bad(403, "不能委派该桶权限。")
+		}
+	}
 	if in.Mode == "none" {
 		delete(grants, target)
 	} else {
@@ -204,7 +222,7 @@ func validLabel(name string) bool {
 	return name != "" && strings.IndexFunc(name, unicode.IsControl) == -1
 }
 
-func (s *Server) saveGroup(r *http.Request, _ auth.User, st *State) (any, error) {
+func (s *Server) saveGroup(r *http.Request, actor auth.User, st *State) (any, error) {
 	var group Group
 	if err := decode(r, &group); err != nil {
 		return nil, err
@@ -244,6 +262,9 @@ func (s *Server) saveGroup(r *http.Request, _ auth.User, st *State) (any, error)
 			return nil, bad(400, "用户组包含不存在的成员。")
 		}
 	}
+	if err := checkGroupUpdate(st, actor, group); err != nil {
+		return nil, err
+	}
 	st.Groups[id] = group
 	return group, nil
 }
@@ -251,7 +272,7 @@ func (s *Server) saveGroup(r *http.Request, _ auth.User, st *State) (any, error)
 func listRules(_ *http.Request, user auth.User, st *State) (any, error) {
 	rules := make([]Rule, 0, len(st.Rules))
 	for _, rule := range st.Rules {
-		if user.Role == "admin" || rule.Enabled {
+		if hasMenu(st, user, "inspection") || rule.Enabled {
 			rules = append(rules, rule)
 		}
 	}

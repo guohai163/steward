@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -13,7 +12,8 @@ import (
 )
 
 func TestLocalRequestBoundary(t *testing.T) {
-	app := localRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	app := acceptHosts(next, "")
 	for _, test := range []struct {
 		host, origin string
 		status       int
@@ -40,6 +40,19 @@ func TestLocalRequestBoundary(t *testing.T) {
 			t.Errorf("accepted listener %q", addr)
 		}
 	}
+	host, err := proxyHost("https://storage.example:8443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for requestHost, status := range map[string]int{"storage.example:8443": 204, "storage.example": 403, "unconfigured.example:8443": 403} {
+		req := httptest.NewRequest("PUT", "/s3/bucket/key", nil)
+		req.Host = requestHost
+		w := httptest.NewRecorder()
+		acceptHosts(next, host).ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("proxy host %s: got %d want %d", requestHost, w.Code, status)
+		}
+	}
 }
 
 func TestInitLockAndStaticFiles(t *testing.T) {
@@ -54,19 +67,12 @@ func TestInitLockAndStaticFiles(t *testing.T) {
 		t.Fatal("second lock succeeded")
 	}
 	lock.Close()
-	t.Setenv("STEWARD_ADMIN_PASSWORD", "")
-	t.Setenv("STEWARD_ADMIN_TOTP_SECRET", "")
-	args := []string{"init", "-data", data, "-email", "test@example.test"}
-	var out bytes.Buffer
-	pass := "A!1a" + strings.Repeat("x", 28)
-	if err := run(context.Background(), args, strings.NewReader(pass+"\n"), &out, io.Discard); err != nil {
+	t.Setenv("STEWARD_DATABASE_URL", "")
+	if err := run(context.Background(), []string{"init", "-data", data, "-email", "test@example.test"}, strings.NewReader(""), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "STEWARD_DATABASE_URL") {
+		t.Fatal("missing PostgreSQL configuration should fail", err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "accounts.json"), []byte("private"), 0600); err != nil {
 		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "Base32") || strings.Contains(out.String(), pass) {
-		t.Fatal("unexpected enrollment output")
-	}
-	if err := run(context.Background(), args, strings.NewReader(""), io.Discard, io.Discard); err == nil {
-		t.Fatal("repeat init succeeded")
 	}
 	build := filepath.Join(parent, "build")
 	if err := os.MkdirAll(filepath.Join(build, "assets"), 0700); err != nil {

@@ -9,6 +9,14 @@ import {
   RefreshCw,
   ShieldCheck,
   Users,
+  Activity,
+  ChartNoAxesCombined,
+  Fingerprint,
+  Mail,
+  Server,
+  Sparkles,
+  ScanLine,
+  Settings2,
 } from "lucide-react";
 import { Field, Form, Notice, PageHeader } from "../components";
 import logo from "../../../docs/assets/steward-icon.svg?url";
@@ -22,8 +30,19 @@ import {
   useAction,
 } from "./api";
 import { LiveBuckets, LiveBucketFiles, LiveUsers } from "./storage";
-import { LiveKeys, LiveTransfers, LiveAudits } from "./keys";
+import { LiveKeys, LiveTransfers } from "./keys";
 import { LiveRules } from "./rules";
+import {
+  LiveInspectionModels,
+  LiveInspectionPrompts,
+} from "./features-inspection";
+import {
+  LiveAuditLog,
+  LiveOverview,
+  LiveMonitor,
+  LiveNotifications,
+} from "./features-operations";
+import { LiveAccountSecurity } from "./features-account";
 import "./workspace.css";
 
 export function LiveWorkspace() {
@@ -123,13 +142,12 @@ function ServerLogin({ onLogin }: { onLogin: (user: ServerUser) => void }) {
             required
           />
         </Field>
-        <Field label="TOTP 验证码">
+        <Field label="动态验证码或恢复码">
           <input
             name="otp"
             autoComplete="one-time-code"
-            inputMode="numeric"
-            pattern="[0-9]{6}"
-            maxLength={6}
+            pattern="([0-9]{6}|[Rr][Cc]\x2d[A-Za-z2-7]{16})"
+            maxLength={19}
             required
           />
         </Field>
@@ -146,6 +164,7 @@ function ServerLogin({ onLogin }: { onLogin: (user: ServerUser) => void }) {
   );
 }
 export interface LiveProps {
+  permissions: string[];
   buckets: ServerBucket[];
   revision: number;
   refresh: () => void;
@@ -165,12 +184,88 @@ function ServerConsole({
     revision,
   );
   const action = useAction();
+  const grants = useResource<{ permissions: string[] }>(
+    "/permissions",
+    revision,
+    true,
+  );
+  const permissions = grants.data?.permissions ?? [];
   const props = {
+    permissions,
     user,
     buckets: buckets.data?.buckets ?? [],
     revision,
     refresh,
   };
+  const adminMenus = [
+    {
+      permission: "overview",
+      path: "admin/overview",
+      label: "平台概览",
+      icon: Activity,
+      page: <LiveOverview {...props} />,
+    },
+    {
+      permission: "buckets",
+      path: "admin/buckets",
+      label: "桶管理",
+      icon: Database,
+      page: <LiveBuckets {...props} loading={!buckets.data} />,
+    },
+    {
+      permission: "users",
+      path: "users",
+      label: "用户与授权",
+      icon: Users,
+      page: <LiveUsers {...props} />,
+    },
+    {
+      permission: "monitor",
+      path: "admin/monitor",
+      label: "整体监控",
+      icon: ChartNoAxesCombined,
+      page: <LiveMonitor {...props} />,
+    },
+    {
+      permission: "audit",
+      path: "admin/audits",
+      label: "审计日志",
+      icon: FileClock,
+      page: <LiveAuditLog {...props} />,
+    },
+    {
+      permission: "inspection",
+      path: "rules",
+      label: "文件头规则",
+      icon: ScanLine,
+      page: <LiveRules {...props} />,
+    },
+    {
+      permission: "inspection",
+      path: "admin/prompts",
+      label: "AI 审核策略",
+      icon: Sparkles,
+      page: <LiveInspectionPrompts {...props} />,
+    },
+    {
+      permission: "models",
+      path: "admin/models",
+      label: "模型配置",
+      icon: Server,
+      page: <LiveInspectionModels {...props} />,
+    },
+    {
+      permission: "notifications",
+      path: "admin/notifications",
+      label: "SMTP 与告警",
+      icon: Mail,
+      page: <LiveNotifications {...props} />,
+    },
+  ].filter(
+    (item) =>
+      permissions.includes(item.permission) ||
+      (item.permission === "users" && permissions.includes("groups")),
+  );
   return (
     <div className="live-shell">
       <header className="live-header">
@@ -195,7 +290,8 @@ function ServerConsole({
       </header>
       <div className="live-layout">
         <aside>
-          <nav aria-label="服务端导航">
+          <div className="live-nav-label">用户工作空间</div>
+          <nav aria-label="用户工作空间">
             <NavLink end to="/live/buckets">
               <Folder size={17} />
               存储桶
@@ -212,19 +308,27 @@ function ServerConsole({
               <FileClock size={17} />
               操作记录
             </NavLink>
-            {user.role === "admin" && (
-              <NavLink to="/live/rules">
-                <ShieldCheck size={17} />
-                文件头规则
-              </NavLink>
-            )}
-            {user.role === "admin" && (
-              <NavLink to="/live/users">
-                <Users size={17} />
-                用户与授权
-              </NavLink>
-            )}
+            <NavLink to="/live/account">
+              <Fingerprint size={17} />
+              账户安全
+            </NavLink>
           </nav>
+          {adminMenus.length > 0 && (
+            <>
+              <div className="live-nav-label">
+                <Settings2 size={13} />
+                管理空间
+              </div>
+              <nav aria-label="管理空间">
+                {adminMenus.map((item) => (
+                  <NavLink key={item.path} to={"/live/" + item.path}>
+                    <item.icon size={17} />
+                    {item.label}
+                  </NavLink>
+                ))}
+              </nav>
+            </>
+          )}
           <Link className="live-prototype" to="/">
             返回交互原型
           </Link>
@@ -239,6 +343,7 @@ function ServerConsole({
           </div>
           {action.error && <Notice warning>{action.error}</Notice>}
           {buckets.error && <Notice warning>{buckets.error}</Notice>}
+          {grants.error && <Notice warning>{grants.error}</Notice>}
           <Routes>
             <Route index element={<Navigate replace to="buckets" />} />
             <Route
@@ -256,17 +361,24 @@ function ServerConsole({
             />
             <Route path="keys" element={<LiveKeys {...props} />} />
             <Route path="transfer" element={<LiveTransfers {...props} />} />
-            <Route path="audits" element={<LiveAudits {...props} />} />
-            {user.role === "admin" && (
-              <Route path="rules" element={<LiveRules {...props} />} />
-            )}
-            {user.role === "admin" && (
-              <Route path="users" element={<LiveUsers {...props} />} />
-            )}
+            <Route
+              path="account"
+              element={<LiveAccountSecurity {...props} />}
+            />
+            <Route path="audits" element={<LiveAuditLog {...props} mine />} />
+            {adminMenus.map((item) => (
+              <Route key={item.path} path={item.path} element={item.page} />
+            ))}
             <Route
               path="*"
               element={
-                <PageHeader title="页面不可访问">
+                <PageHeader
+                  title={
+                    !grants.data && !grants.error
+                      ? "正在加载权限…"
+                      : "页面不可访问"
+                  }
+                >
                   <Link to="/live/buckets">返回存储桶</Link>
                 </PageHeader>
               }

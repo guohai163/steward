@@ -21,6 +21,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"steward/internal/postgres"
 )
 
 const passwordIterations = 600000
@@ -41,6 +43,7 @@ type Enrollment struct {
 }
 
 type account struct {
+	RecoveryHashes []string `json:"recoveryHashes,omitempty"`
 	User
 	Salt       []byte `json:"salt"`
 	Hash       []byte `json:"hash"`
@@ -60,28 +63,36 @@ type attemptWindow struct {
 }
 
 type Store struct {
-	mu        sync.Mutex
-	path      string
-	secure    bool
-	accounts  map[string]account   // normalized email
-	sessions  map[[32]byte]session // hash of opaque cookie
-	attempts  map[string]attemptWindow
-	hashSlots chan struct{}
-	now       func() time.Time
+	pendingRebind map[[32]byte]pendingRebind
+	Manage        func(User, *http.Request) bool
+	pg            *postgres.Store
+	mu            sync.Mutex
+	path          string
+	secure        bool
+	accounts      map[string]account   // normalized email
+	sessions      map[[32]byte]session // hash of opaque cookie
+	attempts      map[string]attemptWindow
+	hashSlots     chan struct{}
+	now           func() time.Time
 
 	// Audit is configured before serving HTTP. No passwords, OTPs or session tokens are passed to it.
 	Audit func(r *http.Request, actorID, action, target string, success bool)
+}
+
+func newStore(secureCookies bool) *Store {
+	return &Store{
+		secure:   secureCookies,
+		accounts: make(map[string]account), sessions: make(map[[32]byte]session),
+		attempts: make(map[string]attemptWindow), hashSlots: make(chan struct{}, 4), now: time.Now,
+	}
 }
 
 func Open(dataDir string, secureCookies bool) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return nil, err
 	}
-	s := &Store{
-		path: filepath.Join(dataDir, "accounts.json"), secure: secureCookies,
-		accounts: make(map[string]account), sessions: make(map[[32]byte]session),
-		attempts: make(map[string]attemptWindow), hashSlots: make(chan struct{}, 4), now: time.Now,
-	}
+	s := newStore(secureCookies)
+	s.path = filepath.Join(dataDir, "accounts.json")
 	raw, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -132,7 +143,15 @@ var errInitialized = errors.New("管理员已初始化")
 // save writes a complete replacement before committing the in-memory snapshot.
 // The first writer links exclusively so concurrent bootstrap commands cannot overwrite credentials.
 func (s *Store) save(a account) error {
+	if s.pg != nil {
+		return s.savePostgres(a)
+	}
 	next := maps.Clone(s.accounts)
+	for email, existing := range next {
+		if existing.ID == a.ID && email != a.Email {
+			delete(next, email)
+		}
+	}
 	next[a.Email] = a
 	file, err := os.CreateTemp(filepath.Dir(s.path), ".accounts-")
 	if err != nil {

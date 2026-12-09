@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"steward/internal/auth"
 	"steward/internal/objects"
 	"steward/internal/platform"
+	"steward/internal/postgres"
 )
 
 const defaultData = ".steward-data"
@@ -37,7 +39,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
-	const usage = "用法：steward init -email 邮箱 [-name 名称] [-data 目录] 或 steward serve [-addr 地址] [-data 目录] [-web 构建目录] [-max-upload 字节数]"
+	const usage = "用法：steward init -email 邮箱 [-name 名称] [-data 目录] 、steward migrate [-data 目录] 或 steward serve [-addr 地址] [-data 目录] [-web 构建目录] [-max-upload 字节数]"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -58,7 +60,29 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		if flags.NArg() != 0 || *email == "" {
 			return errors.New("init 需要通过 -email 指定初始管理员邮箱")
 		}
-		return initialize(*data, *name, *email, in, out)
+		return initialize(ctx, *data, *name, *email, in, out)
+	case "migrate":
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return errors.New("migrate 仅接收 -data 数据目录")
+		}
+		lock, err := lockDataDir(*data)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		db, err := postgres.Open(ctx, os.Getenv("STEWARD_DATABASE_URL"))
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		if err := platform.ImportPostgres(db, *data); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "旧账户与目录已迁入 PostgreSQL。")
+		return nil
 	case "serve":
 		addr := flags.String("addr", "127.0.0.1:8080", "回环监听地址")
 		web := flags.String("web", "web/dist", "前端构建目录；空值仅启动 API")
@@ -75,18 +99,32 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	}
 }
 
-func initialize(data, name, email string, in io.Reader, out io.Writer) error {
+func initialize(ctx context.Context, data, name, email string, in io.Reader, out io.Writer) error {
 	lock, err := lockDataDir(data)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	users, err := auth.Open(data, false)
+	db, err := postgres.Open(ctx, os.Getenv("STEWARD_DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	users, err := auth.OpenPostgres(db, false)
 	if err != nil {
 		return err
 	}
 	if len(users.Users()) != 0 {
 		return errors.New("此数据目录已初始化")
+	}
+	for _, name := range []string{"accounts.json", "catalog.json"} {
+		_, err := os.Stat(filepath.Join(data, name))
+		if err == nil {
+			return errors.New("发现旧账户或目录，请使用 migrate 导入")
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	password := os.Getenv("STEWARD_ADMIN_PASSWORD")
 	if password == "" {
@@ -128,7 +166,11 @@ func listenAddress(addr string) (string, error) {
 }
 
 func serve(ctx context.Context, data, addr, web string, limit int64, output io.Writer) error {
-	addr, err := listenAddress(addr)
+	publicHost, err := proxyHost(os.Getenv("STEWARD_PUBLIC_ORIGIN"))
+	if err != nil {
+		return err
+	}
+	addr, err = listenAddress(addr)
 	if err != nil {
 		return err
 	}
@@ -137,7 +179,12 @@ func serve(ctx context.Context, data, addr, web string, limit int64, output io.W
 		return err
 	}
 	defer lock.Close()
-	users, err := auth.Open(data, false)
+	db, err := postgres.Open(ctx, os.Getenv("STEWARD_DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	users, err := auth.OpenPostgres(db, publicHost != "")
 	if err != nil {
 		return err
 	}
@@ -149,7 +196,7 @@ func serve(ctx context.Context, data, addr, web string, limit int64, output io.W
 		return err
 	}
 	defer blobs.Close()
-	p, err := platform.Open(data, users, blobs, limit)
+	p, err := platform.OpenPostgres(db, data, users, blobs, limit)
 	if err != nil {
 		return err
 	}
@@ -163,9 +210,10 @@ func serve(ctx context.Context, data, addr, web string, limit int64, output io.W
 	api := p.Handler()
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", api)
+	mux.Handle("/s3/", api)
 	mux.Handle("/", frontend(static))
 	server := &http.Server{
-		Handler:           localRequests(mux),
+		Handler:           acceptHosts(mux, publicHost),
 		ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 64 << 10,
 	}
@@ -174,7 +222,15 @@ func serve(ctx context.Context, data, addr, web string, limit int64, output io.W
 		return err
 	}
 	defer ln.Close()
-	fmt.Fprintf(output, "Steward 服务已启动  http://%s/live\n", ln.Addr())
+	workers, cancelWorkers := context.WithCancel(ctx)
+	workersDone := make(chan struct{})
+	go func() { defer close(workersDone); p.StartWorkers(workers) }()
+	defer func() { cancelWorkers(); <-workersDone }()
+	origin := "http://" + ln.Addr().String()
+	if publicHost != "" {
+		origin = "https://" + publicHost
+	}
+	fmt.Fprintf(output, "Steward 服务已启动  %s/live\n", origin)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	select {
@@ -195,9 +251,20 @@ func serve(ctx context.Context, data, addr, web string, limit int64, output io.W
 	}
 }
 
-// Only the listening machine can open the service. Reject arbitrary Host names
-// as well to protect browser clients against DNS rebinding.
-func localRequests(next http.Handler) http.Handler {
+// The reverse proxy preserves Host because it is covered by S3 signatures.
+// The service still listens on loopback and accepts only explicitly named hosts.
+func proxyHost(origin string) (string, error) {
+	if origin == "" {
+		return "", nil
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", errors.New("STEWARD_PUBLIC_ORIGIN 需要完整的 HTTPS 站点地址")
+	}
+	return u.Host, nil
+}
+
+func acceptHosts(next http.Handler, publicHost string) http.Handler {
 	guard := http.NewCrossOriginProtection().Handler(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
@@ -206,9 +273,16 @@ func localRequests(next http.Handler) http.Handler {
 		} else if host == "[::1]" {
 			host = "::1"
 		}
-		if !localHost(host) {
-			http.Error(w, "请求主机不在本机范围", http.StatusForbidden)
+		if !localHost(host) && (publicHost == "" || !strings.EqualFold(r.Host, publicHost)) {
+			http.Error(w, "请求主机未经配置", http.StatusForbidden)
 			return
+		}
+		// Only the configured local reverse proxy supplies the public client's IP.
+		if publicHost != "" && strings.EqualFold(r.Host, publicHost) {
+			peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+			if client := net.ParseIP(r.Header.Get("X-Real-IP")); client != nil && net.ParseIP(peer).IsLoopback() {
+				r.RemoteAddr = net.JoinHostPort(client.String(), "0")
+			}
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")

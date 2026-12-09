@@ -1,27 +1,58 @@
 import { useState } from "react";
-import { Badge, Field, Form, Modal, PageHeader, SaveBar } from "../components";
-import { api, useAction, useResource, type ServerRule } from "./api";
+import {
+  Badge,
+  Field,
+  Form,
+  Modal,
+  PageHeader,
+  SearchInput,
+  SaveBar,
+} from "../components";
+import { api, requireOk, useAction, useResource, type ServerRule } from "./api";
 import { Feedback, Table } from "./shared";
 import type { LiveProps } from "./workspace";
 export function LiveRules({ revision, refresh }: LiveProps) {
   const resource = useResource<{ rules: ServerRule[] }>("/rules", revision);
+  const [query, setQuery] = useState("");
+  const filtered = (resource.data?.rules ?? []).filter((rule) =>
+    [rule.name, rule.mime, rule.signature].some((value) =>
+      value.toLowerCase().includes(query.trim().toLowerCase()),
+    ),
+  );
+  const [probe, setProbe] = useState(false);
+  const [probeResult, setProbeResult] = useState("");
   const [current, setCurrent] = useState<ServerRule | "new">();
   const action = useAction();
   const row = current === "new" ? undefined : current;
   return (
     <>
       <PageHeader title="文件头规则">
+        <button
+          onClick={() => {
+            setProbeResult("");
+            setProbe(true);
+          }}
+        >
+          验证文件头
+        </button>
         <button className="primary" onClick={() => setCurrent("new")}>
           添加规则
         </button>
       </PageHeader>
+      <div className="toolbar">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="搜索规则、MIME 或签名"
+        />
+      </div>
       <Table
         headers={["规则", "MIME 类型", "偏移", "签名（HEX）", "状态", "操作"]}
         error={resource.error}
         loading={!resource.data}
-        empty={!resource.data?.rules?.length ? "暂无规则" : undefined}
+        empty={!filtered.length ? "没有匹配的规则" : undefined}
       >
-        {(resource.data?.rules ?? []).map((r) => (
+        {filtered.map((r) => (
           <tr key={r.id}>
             <td>{r.name}</td>
             <td>{r.mime}</td>
@@ -38,6 +69,45 @@ export function LiveRules({ revision, refresh }: LiveProps) {
           </tr>
         ))}
       </Table>
+      {probe && (
+        <Modal title="验证文件头" onClose={() => setProbe(false)}>
+          <Form
+            onSubmit={(data) =>
+              void action.run(async () => {
+                setProbeResult("");
+                const file = data.get("sample");
+                if (!(file instanceof File))
+                  throw new Error("请选择本地样本。");
+                const response = await fetch("/api/v1/rules/verify", {
+                  method: "POST",
+                  body: file,
+                  credentials: "same-origin",
+                });
+                await requireOk(response);
+                const { matches } = (await response.json()) as {
+                  matches: string[];
+                };
+                setProbeResult(
+                  matches.length ? matches.join("、") : "没有匹配的规则",
+                );
+              })
+            }
+          >
+            <div className="modal-body">
+              <Field label="本地样本">
+                <input type="file" name="sample" required />
+              </Field>
+              <p role="status">{probeResult}</p>
+              <Feedback {...action} />
+            </div>
+            <SaveBar
+              text="检查样本"
+              onClose={() => setProbe(false)}
+              busy={action.busy}
+            />
+          </Form>
+        </Modal>
+      )}
       {current && (
         <Modal
           title={row ? "编辑文件头规则" : "添加文件头规则"}

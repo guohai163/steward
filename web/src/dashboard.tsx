@@ -74,7 +74,16 @@ export function TrendChart({
   days: number;
   metric?: "totalBytes" | "count" | "bytes";
 }) {
-  const stats = dailyStats(db, buckets, days);
+  return <UsageTrend stats={dailyStats(db, buckets, days)} metric={metric} />;
+}
+export function UsageTrend({
+  stats,
+  metric,
+}: {
+  stats: ReturnType<typeof dailyStats>;
+  metric: "totalBytes" | "count" | "bytes";
+}) {
+  const days = stats.length;
   const values = stats.map((stat) => stat[metric]);
   const max = Math.max(...values, 1) * 1.12;
   const points = values.map(
@@ -140,7 +149,7 @@ export function TrendChart({
         {stats.map((stat, index) => (
           <g key={stat.date}>
             <rect
-              x={42 + (index / (days - 1)) * 700}
+              x={42 + (index / Math.max(1, days - 1)) * 700}
               y="16"
               width="25"
               height="153"
@@ -153,7 +162,7 @@ export function TrendChart({
               index === days - 1 ||
               index % (days === 7 ? 1 : 6) === 0) && (
               <text
-                x={54 + (index / (days - 1)) * 700}
+                x={54 + (index / Math.max(1, days - 1)) * 700}
                 y="189"
                 textAnchor="middle"
                 fill="#7c7b85"
@@ -164,9 +173,9 @@ export function TrendChart({
             )}
           </g>
         ))}
-        {hover !== undefined && (
+        {hover !== undefined && stats[hover] && (
           <circle
-            cx={54 + (hover / (days - 1)) * 700}
+            cx={54 + (hover / Math.max(1, days - 1)) * 700}
             cy={164 - (values[hover] / max) * 140}
             r="4"
             fill="#278da3"
@@ -175,7 +184,7 @@ export function TrendChart({
           />
         )}
       </svg>
-      {hover !== undefined && (
+      {hover !== undefined && stats[hover] && (
         <div className="chart-tooltip">
           {stats[hover].date} · {label(values[hover])}
         </div>

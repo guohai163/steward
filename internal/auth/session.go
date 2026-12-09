@@ -88,7 +88,7 @@ func (s *Store) reserveAttempt(email, ip string) bool {
 }
 
 func (s *Store) login(email, password, otp, ip string) (User, string, error) {
-	if len(email) > 254 || len(password) > 128 || len(otp) != 6 {
+	if len(email) > 254 || len(password) > 128 || (len(otp) != 6 && len(otp) != recoveryLength) {
 		return User{}, "", errUnauthorized
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
@@ -117,13 +117,15 @@ func (s *Store) login(email, password, otp, ip string) (User, string, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	verifiedID := a.ID
 	a = s.accounts[email]
-	now := s.now()
-	step, ok := matchingStep(a.Seed, otp, now, a.LastStep)
-	if !ok || !a.Enabled {
+	if a.ID != verifiedID || subtle.ConstantTimeCompare(a.Hash, derived) != 1 {
 		return User{}, "", errUnauthorized
 	}
-	a.LastStep = step
+	now := s.now()
+	if !a.Enabled || !consumeFactor(&a, otp, now) {
+		return User{}, "", errUnauthorized
+	}
 	a.TOTP = true
 	if err := s.save(a); err != nil {
 		return User{}, "", err
@@ -177,7 +179,8 @@ func (s *Store) Require(w http.ResponseWriter, r *http.Request, admin bool) (Use
 		fail(w, http.StatusUnauthorized, "请先登录")
 		return User{}, false
 	}
-	if admin && user.Role != "admin" {
+	if admin && user.Role != "admin" && (s.Manage == nil || !s.Manage(user, r)) {
+		s.audit(r, user.ID, "access.denied", r.URL.Path, false)
 		fail(w, http.StatusForbidden, "需要管理员权限")
 		return User{}, false
 	}

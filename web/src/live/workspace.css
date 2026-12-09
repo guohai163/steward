@@ -40,12 +40,12 @@
 .live-layout aside {
   padding: 21px 12px;
 }
-.live-layout nav {
+.live-layout aside nav {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.live-layout nav a {
+.live-layout aside nav a {
   color: #554d5e;
   display: flex;
   align-items: center;
@@ -54,7 +54,7 @@
   font-size: 13px;
   border-radius: 5px;
 }
-.live-layout nav a.active {
+.live-layout aside nav a.active {
   color: #332c40;
   background: #e4e0e9;
   font-weight: 600;
@@ -102,11 +102,11 @@
   .live-layout aside {
     padding: 8px;
   }
-  .live-layout nav {
+  .live-layout aside nav {
     flex-direction: row;
     flex-wrap: wrap;
   }
-  .live-layout nav a {
+  .live-layout aside nav a {
     padding: 7px;
     font-size: 12px;
   }
@@ -122,4 +122,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+}
+.live-nav-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 16px 12px 6px;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+.live-nav-label:first-child {
+  margin-top: 0;
 }

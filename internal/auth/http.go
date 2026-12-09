@@ -37,6 +37,7 @@ func (s *Store) audit(r *http.Request, userID, action, target string, ok bool) {
 }
 
 func (s *Store) Register(mux *http.ServeMux) {
+	s.registerAccountRoutes(mux)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/auth/me", func(w http.ResponseWriter, r *http.Request) {
