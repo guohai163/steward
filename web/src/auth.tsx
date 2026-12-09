@@ -175,7 +175,9 @@ export function LoginPage() {
           <small>仅供原型体验，未连接真实认证服务。</small>
         </details>
       </section>
-      <p className="login-footer">统一接入 · 文件核查 · 全链路审计</p>
+      <p className="login-footer">
+        <Link to="/live">登录服务端工作空间</Link>
+      </p>
     </div>
   );
 }

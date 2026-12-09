@@ -359,6 +359,12 @@ function Shell() {
             <span className="status-dot" />
             <span>Steward 文件治理平台</span>
           </div>
+          <div className="sidebar-workspace-link">
+            <Link to="/live" title="服务端工作空间">
+              <HardDrive size={17} />
+              <span>服务端工作空间</span>
+            </Link>
+          </div>
           <button onClick={() => setHelp(true)}>
             <CircleHelp size={18} />
             <span>帮助与说明</span>

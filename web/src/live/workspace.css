@@ -1,0 +1,125 @@
+.live-shell {
+  min-height: 100vh;
+  background: #f3f2f5;
+}
+.live-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 54px;
+  padding: 8px 22px;
+  border-bottom: 1px solid var(--border);
+}
+.live-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #332e3a;
+  font-size: 18px;
+  font-weight: 650;
+}
+.live-brand img {
+  height: 32px;
+  width: 32px;
+}
+.live-space,
+.live-breadcrumb,
+.live-account,
+.live-prototype {
+  color: #786e82;
+  font-size: 12px;
+}
+.live-account {
+  margin-left: auto;
+}
+.live-layout {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  min-height: calc(100vh - 54px);
+}
+.live-layout aside {
+  padding: 21px 12px;
+}
+.live-layout nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.live-layout nav a {
+  color: #554d5e;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  border-radius: 5px;
+}
+.live-layout nav a.active {
+  color: #332c40;
+  background: #e4e0e9;
+  font-weight: 600;
+}
+.live-prototype {
+  display: block;
+  margin: 26px 12px;
+}
+.live-layout main {
+  border: 1px solid var(--border);
+  background: white;
+  min-width: 0;
+  border-radius: 9px 0 0 0;
+  padding: 20px clamp(16px, 4vw, 70px) 40px;
+}
+.live-breadcrumb {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 26px;
+}
+.live-layout .panel {
+  margin-bottom: 20px;
+}
+.live-layout form .panel-body,
+.live-transfer {
+  max-width: 700px;
+}
+.live-layout input[type="file"] {
+  max-width: 100%;
+}
+.live-note {
+  margin: 10px 0;
+  color: #4e625b;
+  font-size: 12px;
+}
+.live-keyid {
+  word-break: break-all;
+  font-family: monospace;
+}
+@media (max-width: 720px) {
+  .live-layout {
+    display: block;
+  }
+  .live-layout aside {
+    padding: 8px;
+  }
+  .live-layout nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .live-layout nav a {
+    padding: 7px;
+    font-size: 12px;
+  }
+  .live-prototype {
+    margin: 6px 8px;
+  }
+  .live-header {
+    gap: 8px;
+    padding: 8px;
+  }
+  .live-account {
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
