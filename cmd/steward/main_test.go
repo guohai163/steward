@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +14,7 @@ import (
 
 func TestLocalRequestBoundary(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-	app := acceptHosts(next, "")
+	app := acceptHosts(next, "", nil)
 	for _, test := range []struct {
 		host, origin string
 		status       int
@@ -36,7 +37,7 @@ func TestLocalRequestBoundary(t *testing.T) {
 		}
 	}
 	for _, addr := range []string{"0.0.0.0:8080", ":8080", "outside.example:8080", "[::]:8080"} {
-		if _, err := listenAddress(addr); err == nil {
+		if _, err := listenAddress(addr, false); err == nil {
 			t.Errorf("accepted listener %q", addr)
 		}
 	}
@@ -48,9 +49,44 @@ func TestLocalRequestBoundary(t *testing.T) {
 		req := httptest.NewRequest("PUT", "/s3/bucket/key", nil)
 		req.Host = requestHost
 		w := httptest.NewRecorder()
-		acceptHosts(next, host).ServeHTTP(w, req)
+		acceptHosts(next, host, nil).ServeHTTP(w, req)
 		if w.Code != status {
 			t.Fatalf("proxy host %s: got %d want %d", requestHost, w.Code, status)
+		}
+	}
+}
+
+func TestContainerRequestBoundary(t *testing.T) {
+	if addr, err := listenAddress("0.0.0.0:8080", true); err != nil || addr != "0.0.0.0:8080" {
+		t.Fatalf("container listener = %q, %v", addr, err)
+	}
+	if _, err := listenAddress(":8080", true); err == nil {
+		t.Fatal("accepted ambiguous container listener")
+	}
+
+	const publicHost = "storage.example:8443"
+	const client = "198.51.100.4"
+	for _, tt := range []struct {
+		host, peer, want string
+	}{
+		{publicHost, "172.20.0.1:3000", client + ":0"},
+		{publicHost, "172.20.0.3:3000", "172.20.0.3:3000"},
+		{publicHost, "127.0.0.1:3000", client + ":0"},
+		{"localhost:8080", "172.20.0.1:3000", "172.20.0.1:3000"},
+	} {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.RemoteAddr != tt.want {
+				t.Errorf("host %s, peer %s: remote addr %q, want %q", tt.host, tt.peer, r.RemoteAddr, tt.want)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		r := httptest.NewRequest(http.MethodGet, "http://"+tt.host+"/live", nil)
+		r.RemoteAddr = tt.peer
+		r.Header.Set("X-Real-IP", client)
+		w := httptest.NewRecorder()
+		acceptHosts(next, publicHost, net.ParseIP("172.20.0.1")).ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent {
+			t.Errorf("host %s, peer %s: status %d", tt.host, tt.peer, w.Code)
 		}
 	}
 }

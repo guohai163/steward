@@ -39,7 +39,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
-	const usage = "用法：steward init -email 邮箱 [-name 名称] [-data 目录] 、steward migrate [-data 目录] 或 steward serve [-addr 地址] [-data 目录] [-web 构建目录] [-max-upload 字节数]"
+	const usage = "用法：steward init -email 邮箱 [-name 名称] [-data 目录] 、steward migrate [-data 目录] 或 steward serve [-addr 地址] [-container] [-data 目录] [-web 构建目录] [-max-upload 字节数]"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -85,6 +85,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return nil
 	case "serve":
 		addr := flags.String("addr", "127.0.0.1:8080", "回环监听地址")
+		container := flags.Bool("container", false, "允许通过 Docker 转发端口时监听 0.0.0.0")
 		web := flags.String("web", "web/dist", "前端构建目录；空值仅启动 API")
 		limit := flags.Int64("max-upload", 64<<20, "每次上传的最大字节数")
 		if err := flags.Parse(args[1:]); err != nil {
@@ -93,7 +94,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		if flags.NArg() != 0 || *limit <= 0 || *limit == 1<<63-1 {
 			return errors.New("请使用有效的 serve 参数和上传大小")
 		}
-		return serve(ctx, *data, *addr, *web, *limit, errOut)
+		return serve(ctx, *data, *addr, *web, *limit, *container, errOut)
 	default:
 		return errors.New(usage)
 	}
@@ -150,10 +151,10 @@ func localHost(host string) bool {
 	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 }
 
-func listenAddress(addr string) (string, error) {
+func listenAddress(addr string, container bool) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
-	if err != nil || !localHost(host) {
-		return "", errors.New("请指定回环监听地址与端口，例如 127.0.0.1:8080")
+	if err != nil || !(localHost(host) || (container && host == "0.0.0.0")) {
+		return "", errors.New("请指定回环监听地址与端口，例如 127.0.0.1:8080；使用 -container 时也可指定 0.0.0.0")
 	}
 	number, err := strconv.ParseUint(port, 10, 16)
 	if err != nil {
@@ -165,12 +166,19 @@ func listenAddress(addr string) (string, error) {
 	return net.JoinHostPort(host, strconv.FormatUint(number, 10)), nil
 }
 
-func serve(ctx context.Context, data, addr, web string, limit int64, output io.Writer) error {
+func serve(ctx context.Context, data, addr, web string, limit int64, container bool, output io.Writer) error {
 	publicHost, err := proxyHost(os.Getenv("STEWARD_PUBLIC_ORIGIN"))
 	if err != nil {
 		return err
 	}
-	addr, err = listenAddress(addr)
+	var trustedProxy net.IP
+	if value := os.Getenv("STEWARD_TRUSTED_PROXY_IP"); value != "" {
+		trustedProxy = net.ParseIP(value)
+		if trustedProxy == nil || trustedProxy.IsUnspecified() || publicHost == "" {
+			return errors.New("STEWARD_TRUSTED_PROXY_IP 需要指定单个反向代理 IP，并配置 STEWARD_PUBLIC_ORIGIN")
+		}
+	}
+	addr, err = listenAddress(addr, container)
 	if err != nil {
 		return err
 	}
@@ -213,7 +221,7 @@ func serve(ctx context.Context, data, addr, web string, limit int64, output io.W
 	mux.Handle("/s3/", api)
 	mux.Handle("/", frontend(static))
 	server := &http.Server{
-		Handler:           acceptHosts(mux, publicHost),
+		Handler:           acceptHosts(mux, publicHost, trustedProxy),
 		ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 64 << 10,
 	}
@@ -252,7 +260,6 @@ func serve(ctx context.Context, data, addr, web string, limit int64, output io.W
 }
 
 // The reverse proxy preserves Host because it is covered by S3 signatures.
-// The service still listens on loopback and accepts only explicitly named hosts.
 func proxyHost(origin string) (string, error) {
 	if origin == "" {
 		return "", nil
@@ -264,7 +271,7 @@ func proxyHost(origin string) (string, error) {
 	return u.Host, nil
 }
 
-func acceptHosts(next http.Handler, publicHost string) http.Handler {
+func acceptHosts(next http.Handler, publicHost string, trustedProxy net.IP) http.Handler {
 	guard := http.NewCrossOriginProtection().Handler(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
@@ -277,10 +284,11 @@ func acceptHosts(next http.Handler, publicHost string) http.Handler {
 			http.Error(w, "请求主机未经配置", http.StatusForbidden)
 			return
 		}
-		// Only the configured local reverse proxy supplies the public client's IP.
+		// Trust the public client's IP only on connections from the reverse proxy.
 		if publicHost != "" && strings.EqualFold(r.Host, publicHost) {
 			peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-			if client := net.ParseIP(r.Header.Get("X-Real-IP")); client != nil && net.ParseIP(peer).IsLoopback() {
+			peerIP := net.ParseIP(peer)
+			if client := net.ParseIP(r.Header.Get("X-Real-IP")); client != nil && peerIP != nil && (peerIP.IsLoopback() || peerIP.Equal(trustedProxy)) {
 				r.RemoteAddr = net.JoinHostPort(client.String(), "0")
 			}
 		}

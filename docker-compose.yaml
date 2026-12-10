@@ -1,0 +1,63 @@
+services:
+  steward:
+    image: ${STEWARD_IMAGE:?请在 .env 中配置 STEWARD_IMAGE}
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment:
+      STEWARD_DATABASE_URL: "host=postgres dbname=steward user=steward sslmode=disable"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中配置 POSTGRES_PASSWORD}
+      STEWARD_PUBLIC_ORIGIN: ${STEWARD_PUBLIC_ORIGIN:-}
+      STEWARD_TRUSTED_PROXY_IP: ${STEWARD_TRUSTED_PROXY_IP:-}
+      STEWARD_STORAGE_ROOTS: ${STEWARD_STORAGE_ROOTS:-}
+    ports:
+      - "127.0.0.1:${STEWARD_PORT:-8080}:8080"
+    volumes:
+      - steward-data:/var/lib/steward
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/live"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: steward
+      POSTGRES_USER: steward
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中配置 POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "steward", "-d", "steward"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:8-trixie
+    restart: unless-stopped
+    user: redis
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?请在 .env 中配置 REDIS_PASSWORD}
+    command:
+      - sh
+      - -ec
+      - >-
+        exec redis-server --save '' --appendonly no --maxmemory 128mb
+        --maxmemory-policy allkeys-lru --requirepass "$$REDISCLI_AUTH"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --raw ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  steward-data:
+  postgres-data:

@@ -1,6 +1,6 @@
 # 运行 Steward Go 服务
 
-从项目根目录执行下列命令。服务使用 Go 1.25 或更高版本，支持 Linux、macOS 及提供目录文件锁的 BSD 系统。构建前端需要 Node.js 24 和 npm。
+从项目根目录执行下列命令。服务使用 Go 1.25 或更高版本，支持 Linux、macOS 及提供目录文件锁的 BSD 系统。构建前端需要 Node.js 24 和 npm。容器方式见 [Docker Compose 部署说明](deployment.md)。
 
 ## 构建前端
 
@@ -64,6 +64,7 @@ go run ./cmd/steward serve
 | `init/serve/migrate -data` | `.steward-data` | 本地对象、隔离区和目录标识的私有目录。所有命令使用同一个目录，权限为 0700 |
 | `init -name` | `Administrator` | 初始管理员的显示名称 |
 | `serve -addr` | `127.0.0.1:8080` | 回环 IP 或 localhost 加端口 |
+| `serve -container` | 关闭 | 容器内使用时允许 `-addr 0.0.0.0:8080` |
 | `serve -web` | `web/dist` | 前端构建目录，传入空字符串即可只运行 API |
 | `serve -max-upload` | `67108864` | 单次上传的字节上限，默认 64 MiB |
 

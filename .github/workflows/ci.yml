@@ -1,0 +1,129 @@
+name: CI and container publish
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Test and verify deployment
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: steward
+          POSTGRES_PASSWORD: steward-ci-postgres
+          POSTGRES_DB: steward
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U steward -d steward"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+      - name: Vet Go code
+        run: go vet ./...
+      - name: Run Go tests with PostgreSQL
+        env:
+          STEWARD_TEST_DATABASE_URL: postgres://steward:steward-ci-postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/steward?sslmode=disable
+        run: go test -race -count=1 ./...
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Test and build React
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Build image and smoke test Compose
+        shell: bash
+        env:
+          COMPOSE_PROJECT_NAME: steward-ci
+          STEWARD_IMAGE: steward-ci:smoke
+          POSTGRES_PASSWORD: steward-ci-postgres
+          REDIS_PASSWORD: steward-ci-redis
+        run: |
+          cleanup() {
+            if [ "$?" -ne 0 ]; then
+              docker compose logs --no-color || true
+            fi
+            docker compose down --volumes
+          }
+          trap cleanup EXIT
+
+          docker build --tag "$STEWARD_IMAGE" .
+          docker compose up -d --wait --wait-timeout 90 postgres redis
+          printf '%s\n' 'Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!' \
+            | docker compose run --rm -T steward init -data /var/lib/steward/data -email admin@example.test
+          docker compose up -d --wait --wait-timeout 90
+          curl --fail --silent --show-error http://127.0.0.1:8080/live > /dev/null
+          auth_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            http://127.0.0.1:8080/api/v1/auth/me)
+          test "$auth_status" = 401
+
+  publish:
+    name: Publish image to GHCR
+    if: github.event_name == 'push'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Compute image tags and OCI labels
+        id: image
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha,format=long
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push multi-platform image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          labels: ${{ steps.image.outputs.labels }}
+          cache-from: type=gha,scope=steward
+          cache-to: type=gha,scope=steward,mode=max

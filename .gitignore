@@ -4,3 +4,6 @@ dist/
 *.tsbuildinfo
 .DS_Store
 .steward-data/
+.env
+.env.*
+!.env.example

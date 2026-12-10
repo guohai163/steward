@@ -6,6 +6,10 @@ Steward 是面向多个上游业务系统的文件存储与治理平台。业务
 
 项目的设计与开发以[项目背景与架构基线](docs/project-baseline.md)为依据。原始架构图随文档保存在工作区中。
 
+## 容器部署
+
+GitHub Actions 验证 Go、React 与容器构建。推送 `main` 或 `v*` 标签后，检查通过的镜像发布到 GitHub Container Registry。Docker Compose 在单实例中运行 Steward、PostgreSQL 和 Redis。首次初始化、更新、备份及缓存规划见[部署说明](docs/deployment.md)。
+
 ## 运行 Go 服务
 
 `v0.1.0` 是 React 原型的 Git 标签。后续提交中的 `/live` 工作空间连接 Go HTTP API，从服务端取得账户、授权和真实对象。首次运行需初始化管理员并将 TOTP 设置密钥加入身份验证器。构建、初始化和启动命令见[服务运行说明](docs/server.md)。
