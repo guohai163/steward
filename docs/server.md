@@ -35,7 +35,20 @@ go run ./cmd/steward serve -data .steward-data
 
 ## 初始化第一个管理员
 
-每个数据目录只需初始化一次。将示例邮箱换成实际的管理员邮箱。密码必须恰好 32 个字符，包括大写字母、小写字母、数字和符号。下面的命令适用于 Bash 和 zsh，输入密码时终端会隐藏字符。
+首次启动时，程序读取环境变量 `STEWARD_ADMIN_EMAIL`，在空账户库中自动创建管理员。将示例邮箱换成实际地址。
+
+```sh
+export STEWARD_ADMIN_EMAIL=admin@example.com
+go run ./cmd/steward serve
+```
+
+Docker Compose 从部署目录的 `.env` 读取并传入 `STEWARD_ADMIN_EMAIL`。直接运行二进制时，通过进程环境传入。创建成功后，服务日志输出随机生成的 32 位复杂密码、Base32 TOTP 设置密钥和带过期时间的当前六位验证码。将设置密钥添加到身份验证器，选择基于时间的 6 位验证码，周期为 30 秒。初次登录会核对验证码，成功后账号显示已绑定 TOTP。
+
+自动初始化仅在数据库账户表为空时执行。后续启动复用已保存的账户，初始化凭据只在创建成功时输出一次。数据目录中存在旧版 `accounts.json` 或 `catalog.json` 时，先通过 `migrate` 导入已有账户。
+
+### 手动指定初始凭据
+
+需要指定初始密码时，可以在首次启动前使用 `init` 命令。密码必须恰好 32 个字符，包括大写字母、小写字母、数字和符号。下面的命令适用于 Bash 和 zsh，输入密码时终端会隐藏字符。
 
 ```sh
 printf '管理员密码：'
@@ -47,7 +60,7 @@ unset steward_password
 
 初始化成功时，终端会显示一次随机生成的 Base32 设置密钥。将它添加到身份验证器，选择基于时间的 6 位验证码，周期为 30 秒。初次登录会核对该验证码，成功后账号会显示已绑定 TOTP。
 
-自动化环境可以通过 `STEWARD_ADMIN_PASSWORD` 提供密码，也可通过 `STEWARD_ADMIN_TOTP_SECRET` 指定已有的 Base32 设置密钥。使用预置设置密钥时，命令仅输出管理员邮箱。
+`init` 命令也可以通过 `STEWARD_ADMIN_PASSWORD` 提供密码，通过 `STEWARD_ADMIN_TOTP_SECRET` 指定已有的 Base32 设置密钥。使用预置设置密钥时，命令仅输出管理员邮箱。容器内手动执行 `init` 时，使用 `-data /var/lib/steward/data`，与服务启动的数据路径一致。
 
 ## 启动与登录
 

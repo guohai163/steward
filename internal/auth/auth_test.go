@@ -21,6 +21,21 @@ func TestPasswordAndAuthenticatorFormat(t *testing.T) {
 	if code := totpCode([]byte("12345678901234567890"), 1); code != "287082" {
 		t.Fatal("TOTP truncation differs from standard")
 	}
+	enrollment := Enrollment{TOTPSecret: base32Secret.EncodeToString([]byte("12345678901234567890"))}
+	if code, err := enrollment.TOTPCode(time.Unix(59, 0)); err != nil || code != "287082" {
+		t.Fatal("enrollment code differs from standard", err)
+	}
+	if _, err := (Enrollment{}).TOTPCode(time.Now()); err == nil {
+		t.Fatal("accepted empty enrollment secret")
+	}
+	seen := make(map[string]bool)
+	for i := 0; i < 100; i++ {
+		password := GeneratePassword()
+		if !validPassword(password) || seen[password] {
+			t.Fatal("generated password violates policy or repeats")
+		}
+		seen[password] = true
+	}
 }
 
 func TestPersistentEnrollmentSessionsAndReplay(t *testing.T) {

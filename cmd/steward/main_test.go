@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -10,7 +11,43 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"steward/internal/auth"
 )
+
+func TestBootstrapAdminRejectsInvalidSetup(t *testing.T) {
+	for _, test := range []struct {
+		name, email, legacy, want string
+	}{
+		{"missing email", "", "", "STEWARD_ADMIN_EMAIL"},
+		{"blank email", "  ", "", "STEWARD_ADMIN_EMAIL"},
+		{"invalid email", "invalid", "", "有效的姓名和邮箱"},
+		{"legacy accounts", "admin@example.test", "accounts.json", "migrate"},
+		{"legacy catalog", "admin@example.test", "catalog.json", "migrate"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("STEWARD_ADMIN_EMAIL", test.email)
+			data := t.TempDir()
+			users, err := auth.Open(data, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.legacy != "" {
+				if err := os.WriteFile(filepath.Join(data, test.legacy), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var output bytes.Buffer
+			err = bootstrapAdmin(users, data, &output)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %q, got %v", test.want, err)
+			}
+			if output.Len() != 0 || len(users.Users()) != 0 {
+				t.Fatal("failed bootstrap emitted credentials or created an account")
+			}
+		})
+	}
+}
 
 func TestLocalRequestBoundary(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })

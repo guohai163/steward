@@ -200,6 +200,16 @@ func validPassword(password string) bool {
 	return lower && upper && digit && symbol
 }
 
+// GeneratePassword returns a random 32-character password matching the account policy.
+func GeneratePassword() string {
+	for {
+		password := base64.RawStdEncoding.EncodeToString(randomBytes(24))
+		if validPassword(password) {
+			return password
+		}
+	}
+}
+
 var base32Secret = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 func randomBytes(size int) []byte {

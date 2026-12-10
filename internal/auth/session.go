@@ -21,6 +21,15 @@ const attemptInterval = 5 * time.Minute
 var errUnauthorized = errors.New("邮箱、密码或动态验证码无效")
 var errLimited = errors.New("尝试次数过多，请稍后再试")
 
+// TOTPCode returns the enrollment's code at the given time without consuming it.
+func (e Enrollment) TOTPCode(at time.Time) (string, error) {
+	seed, err := base32Secret.DecodeString(e.TOTPSecret)
+	if err != nil || len(seed) < 16 || len(seed) > 64 {
+		return "", errors.New("TOTP 设置密钥无效")
+	}
+	return totpCode(seed, at.Unix()/30), nil
+}
+
 // totpCode is the six-digit SHA-1 authenticator profile with a 30 second period.
 func totpCode(seed []byte, step int64) string {
 	var counter [8]byte

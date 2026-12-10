@@ -41,28 +41,25 @@ unset ghcr_token
 chmod 600 .env
 ```
 
-编辑 `.env`。`STEWARD_IMAGE` 填写 Actions 发布的完整镜像引用，例如 `ghcr.io/example-org/steward:main`。可以用 `sha-<完整提交 SHA>` 标签定位提交，或用 `@sha256:<镜像摘要>` 固定镜像。将 `POSTGRES_PASSWORD` 和 `REDIS_PASSWORD` 分别设为独立随机值，例如各运行一次 `openssl rand -hex 32` 生成。部署配置含数据库与缓存密码，应保存在部署主机的私有配置目录。
+编辑 `.env`。`STEWARD_IMAGE` 填写 Actions 发布的完整镜像引用，例如 `ghcr.io/example-org/steward:main`。可以用 `sha-<完整提交 SHA>` 标签定位提交，或用 `@sha256:<镜像摘要>` 固定镜像。`STEWARD_ADMIN_EMAIL` 填写实际的管理员邮箱。将 `POSTGRES_PASSWORD` 和 `REDIS_PASSWORD` 分别设为独立随机值，例如各运行一次 `openssl rand -hex 32` 生成。部署配置含数据库与缓存密码，应保存在部署主机的私有配置目录。
+
+首次使用空数据库时，Steward 在启动过程中自动创建管理员，并在容器日志中输出随机生成的 32 位复杂密码、TOTP 设置密钥和当前六位 OTP 验证码。启动后查看日志获取这些信息。
 
 ```sh
 docker compose config --quiet
 docker compose pull
-docker compose up -d --wait postgres redis
+docker compose up -d --wait
+docker compose logs steward
 ```
 
-首次使用空数据库时，初始化管理员。将邮箱换成实际地址，准备恰好 32 个字符且包含大写字母、小写字母、数字和符号的密码。以下命令在 Bash 和 zsh 中隐藏密码输入。
+凭据在管理员创建成功后输出一次。后续启动复用数据库中的管理员，邮箱配置仅用于首次创建。将日志中的 Base32 设置密钥导入身份验证器，选择 TOTP、30 秒周期和 6 位验证码。日志中的当前验证码带有过期时间，之后从身份验证器获取新验证码。
 
-```bash
-printf '管理员密码：'
-IFS= read -rs steward_password
-printf '\n'
-printf '%s\n' "$steward_password" | docker compose run --rm -T steward init \
-  -data /var/lib/steward/data -email admin@example.com
-unset steward_password
-```
+### 迁移旧 JSON 部署
 
-将命令显示的 Base32 设置密钥导入身份验证器。选择 TOTP、30 秒周期和 6 位验证码。已在数据库中初始化的部署可以直接启动。迁移旧 JSON 数据时，先停止旧服务并留存备份。在新建空数据库与应用卷上执行以下命令，替代管理员初始化。使用独立挂载盘的旧桶还需在 Compose 中挂载对应目录，并在 `STEWARD_STORAGE_ROOTS` 中配置容器内路径。 [JSON 迁移说明](server.md#从旧-json-存储迁移)
+迁移时先停止旧服务并留存备份，在启动新版 Steward 前，把旧数据导入空数据库与应用卷。使用独立挂载盘的旧桶还需在 Compose 中挂载对应目录，并在 `STEWARD_STORAGE_ROOTS` 中配置容器内路径。[JSON 迁移说明](server.md#从旧-json-存储迁移)
 
 ```sh
+docker compose up -d --wait postgres redis
 tar -C /path/to/old/.steward-data -cpf - . |
   docker compose run --rm --no-deps -T --entrypoint tar steward -C /var/lib/steward/data -xpf -
 docker compose run --rm -T steward migrate -data /var/lib/steward/data
@@ -76,7 +73,7 @@ docker compose ps
 curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8080/live
 ```
 
-在部署主机打开 `http://127.0.0.1:8080/live`，用管理员邮箱、密码和动态验证码登录，再登记远程 S3 桶。调整 `STEWARD_PORT` 后，将这里的 `8080` 换成实际端口。开发时可在仓库根目录执行 `docker build -t steward:local .`，将 `STEWARD_IMAGE` 改成 `steward:local` 并从启动 PostgreSQL 和 Redis 的命令继续。 [首次接入文件的步骤](server.md#首次文件接入)
+在部署主机打开 `http://127.0.0.1:8080/live`，用管理员邮箱、密码和动态验证码登录，再登记远程 S3 桶。调整 `STEWARD_PORT` 后，将这里的 `8080` 换成实际端口。开发时可在仓库根目录执行 `docker build -t steward:local .`，将 `STEWARD_IMAGE` 改成 `steward:local`，然后执行 `docker compose up -d --wait`。[首次接入文件的步骤](server.md#首次文件接入)
 
 ### 对外访问
 

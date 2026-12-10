@@ -118,14 +118,8 @@ func initialize(ctx context.Context, data, name, email string, in io.Reader, out
 	if len(users.Users()) != 0 {
 		return errors.New("此数据目录已初始化")
 	}
-	for _, name := range []string{"accounts.json", "catalog.json"} {
-		_, err := os.Stat(filepath.Join(data, name))
-		if err == nil {
-			return errors.New("发现旧账户或目录，请使用 migrate 导入")
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	if err := checkLegacyData(data); err != nil {
+		return err
 	}
 	password := os.Getenv("STEWARD_ADMIN_PASSWORD")
 	if password == "" {
@@ -144,6 +138,50 @@ func initialize(ctx context.Context, data, name, email string, in io.Reader, out
 	if seed == "" {
 		fmt.Fprintf(out, "身份验证器设置密钥（Base32，30 秒，6 位）：%s\n", enroll.TOTPSecret)
 	}
+	return nil
+}
+
+func checkLegacyData(data string) error {
+	for _, name := range []string{"accounts.json", "catalog.json"} {
+		_, err := os.Stat(filepath.Join(data, name))
+		if err == nil {
+			return errors.New("发现旧账户或目录，请使用 migrate 导入")
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// The caller holds both the data directory lock and the PostgreSQL session lock.
+func bootstrapAdmin(users *auth.Store, data string, output io.Writer) error {
+	if len(users.Users()) != 0 {
+		return nil
+	}
+	if err := checkLegacyData(data); err != nil {
+		return err
+	}
+	email := strings.TrimSpace(os.Getenv("STEWARD_ADMIN_EMAIL"))
+	if email == "" {
+		return errors.New("首次启动请在 .env 中配置 STEWARD_ADMIN_EMAIL，并通过环境变量传入服务以自动初始化管理员")
+	}
+	password := auth.GeneratePassword()
+	enroll, err := users.Bootstrap("Administrator", email, password, "")
+	if err != nil {
+		return fmt.Errorf("自动初始化管理员失败: %w", err)
+	}
+	now := time.Now()
+	code, err := enroll.TOTPCode(now)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, "管理员已自动创建：%s\n"+
+		"初始密码：%s\n"+
+		"身份验证器设置密钥（Base32，30 秒，6 位）：%s\n"+
+		"当前 OTP 验证码：%s（有效至 %s）\n"+
+		"请将设置密钥添加到身份验证器，后续登录使用身份验证器中的动态验证码。\n",
+		enroll.User.Email, password, enroll.TOTPSecret, code, now.Truncate(30*time.Second).Add(30*time.Second).Format(time.RFC3339))
 	return nil
 }
 
@@ -196,8 +234,8 @@ func serve(ctx context.Context, data, addr, web string, limit int64, container b
 	if err != nil {
 		return err
 	}
-	if len(users.Users()) == 0 {
-		return errors.New("请先执行 steward init -email 邮箱 初始化管理员")
+	if err := bootstrapAdmin(users, data, output); err != nil {
+		return err
 	}
 	blobs, err := objects.New(filepath.Join(data, "objects"))
 	if err != nil {

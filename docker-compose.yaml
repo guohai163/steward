@@ -6,6 +6,7 @@ services:
     environment:
       STEWARD_DATABASE_URL: "host=postgres dbname=steward user=steward sslmode=disable"
       PGPASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中配置 POSTGRES_PASSWORD}
+      STEWARD_ADMIN_EMAIL: ${STEWARD_ADMIN_EMAIL:-}
       STEWARD_PUBLIC_ORIGIN: ${STEWARD_PUBLIC_ORIGIN:-}
       STEWARD_TRUSTED_PROXY_IP: ${STEWARD_TRUSTED_PROXY_IP:-}
       STEWARD_STORAGE_ROOTS: ${STEWARD_STORAGE_ROOTS:-}
