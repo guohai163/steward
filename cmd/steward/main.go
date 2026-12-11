@@ -209,6 +209,10 @@ func serve(ctx context.Context, data, addr, web string, limit int64, container b
 	if err != nil {
 		return err
 	}
+	loginPath, err := configuredLoginPath(os.Getenv("STEWARD_LOGIN_TOKEN"))
+	if err != nil {
+		return err
+	}
 	var trustedProxy net.IP
 	if value := os.Getenv("STEWARD_TRUSTED_PROXY_IP"); value != "" {
 		trustedProxy = net.ParseIP(value)
@@ -257,7 +261,7 @@ func serve(ctx context.Context, data, addr, web string, limit int64, container b
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", api)
 	mux.Handle("/s3/", api)
-	mux.Handle("/", frontend(static))
+	mux.Handle("/", frontend(static, loginPath))
 	server := &http.Server{
 		Handler:           acceptHosts(mux, publicHost, trustedProxy),
 		ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second,
@@ -276,7 +280,7 @@ func serve(ctx context.Context, data, addr, web string, limit int64, container b
 	if publicHost != "" {
 		origin = "https://" + publicHost
 	}
-	fmt.Fprintf(output, "Steward 服务已启动  %s/live\n", origin)
+	fmt.Fprintf(output, "Steward 服务已启动  %s/\n", origin)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	select {

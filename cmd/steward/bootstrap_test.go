@@ -49,7 +49,7 @@ func startBootstrapServer(t *testing.T, data string) (string, string, func()) {
 		line := scanner.Text()
 		output.WriteString(line + "\n")
 		if address, ok := strings.CutPrefix(line, "Steward 服务已启动  "); ok {
-			return strings.TrimSuffix(address, "/live"), output.String(), stop
+			return strings.TrimSuffix(address, "/"), output.String(), stop
 		}
 	}
 	t.Fatalf("server exited before listening: %v", scanner.Err())

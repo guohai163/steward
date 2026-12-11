@@ -41,7 +41,7 @@ unset ghcr_token
 chmod 600 .env
 ```
 
-编辑 `.env`。`STEWARD_IMAGE` 填写 Actions 发布的完整镜像引用，例如 `ghcr.io/example-org/steward:main`。可以用 `sha-<完整提交 SHA>` 标签定位提交，或用 `@sha256:<镜像摘要>` 固定镜像。`STEWARD_ADMIN_EMAIL` 填写实际的管理员邮箱。将 `POSTGRES_PASSWORD` 和 `REDIS_PASSWORD` 分别设为独立随机值，例如各运行一次 `openssl rand -hex 32` 生成。部署配置含数据库与缓存密码，应保存在部署主机的私有配置目录。
+编辑 `.env`。`STEWARD_IMAGE` 填写 Actions 发布的完整镜像引用，例如 `ghcr.io/example-org/steward:main`。可以用 `sha-<完整提交 SHA>` 标签定位提交，或用 `@sha256:<镜像摘要>` 固定镜像。`STEWARD_ADMIN_EMAIL` 填写实际的管理员邮箱。将 `POSTGRES_PASSWORD` 和 `REDIS_PASSWORD` 分别设为独立随机值，例如各运行一次 `openssl rand -hex 32` 生成。运行 `openssl rand -hex 16` 生成 `STEWARD_LOGIN_TOKEN`，写入部署主机的 `.env`，同时更新部署目录的 Compose 文件以传入该变量。留空时正式登录页返回 404。按需私下分发登录地址。部署配置应保存在部署主机的私有配置目录。
 
 首次使用空数据库时，Steward 在启动过程中自动创建管理员，并在容器日志中输出随机生成的 32 位复杂密码、TOTP 设置密钥和当前六位 OTP 验证码。启动后查看日志获取这些信息。
 
@@ -70,14 +70,14 @@ docker compose run --rm -T steward migrate -data /var/lib/steward/data
 ```sh
 docker compose up -d --wait
 docker compose ps
-curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8080/live
+curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8080/
 ```
 
-在部署主机打开 `http://127.0.0.1:8080/live`，用管理员邮箱、密码和动态验证码登录，再登记远程 S3 桶。调整 `STEWARD_PORT` 后，将这里的 `8080` 换成实际端口。开发时可在仓库根目录执行 `docker build -t steward:local .`，将 `STEWARD_IMAGE` 改成 `steward:local`，然后执行 `docker compose up -d --wait`。[首次接入文件的步骤](server.md#首次文件接入)
+在部署主机打开 `http://127.0.0.1:8080/login/<随机值>`，用管理员邮箱、密码和动态验证码进入 `/live`，再登记远程 S3 桶。根路径显示「审计改造中」，交互原型位于 `/demo/`。调整 `STEWARD_PORT` 后，将这里的 `8080` 换成实际端口。开发时可在仓库根目录执行 `docker build -t steward:local .`，将 `STEWARD_IMAGE` 改成 `steward:local`，然后执行 `docker compose up -d --wait`。[首次接入文件的步骤](server.md#首次文件接入)
 
 ### 对外访问
 
-Compose 仅在宿主机的 `127.0.0.1` 发布 Steward 端口。PostgreSQL 与 Redis 通过 Docker 内网访问。对外部署时，在宿主机配置 HTTPS 反向代理，转发到 `http://127.0.0.1:8080`，并将 `STEWARD_PUBLIC_ORIGIN` 设为用户实际访问的 HTTPS 站点，例如 `https://storage.example.com`。在该站点使用 `/live`，S3 客户端使用 `/s3` 作为 Endpoint。
+Compose 仅在宿主机的 `127.0.0.1` 发布 Steward 端口。PostgreSQL 与 Redis 通过 Docker 内网访问。对外部署时，在宿主机配置 HTTPS 反向代理，转发到 `http://127.0.0.1:8080`，并将 `STEWARD_PUBLIC_ORIGIN` 设为用户实际访问的 HTTPS 站点，例如 `https://storage.example.com`。该站点的正式登录路径为 `/login/<随机值>`，S3 客户端使用 `/s3` 作为 Endpoint。
 
 代理需保留客户端原始 `Host`、请求路径和查询参数，供 S3 SigV4 验签，并用实际客户端 IP 覆盖 `X-Real-IP`。如需在审计与登录限流中使用原始客户端 IP，把 `STEWARD_TRUSTED_PROXY_IP` 设置为应用容器看到的代理源 IP。桥接网络中通常是网桥网关地址。设置信任前，确保只有可信的宿主机进程能够通过该来源直连应用。按上传大小和耗时配置代理请求体上限与超时。 [服务的代理和 S3 约定](server.md#s3-客户端)
 

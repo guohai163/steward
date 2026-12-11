@@ -7,8 +7,21 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+var loginTokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func configuredLoginPath(token string) (string, error) {
+	if token == "" {
+		return "", nil
+	}
+	if !loginTokenPattern.MatchString(token) {
+		return "", errors.New("STEWARD_LOGIN_TOKEN 需要 32 个小写十六进制字符")
+	}
+	return "/login/" + token, nil
+}
 
 func openBuild(dir, data string) (*os.Root, error) {
 	if dir == "" {
@@ -46,18 +59,26 @@ func openBuild(dir, data string) (*os.Root, error) {
 }
 
 // Serve the React shell for its browser routes and Vite's assets from the build root.
-func frontend(root *os.Root) http.Handler {
+func frontend(root *os.Root, loginPath string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" && r.Method != "HEAD" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)
 			return
 		}
-		name := strings.TrimPrefix(r.URL.Path, "/")
-		first, _, _ := strings.Cut(name, "/")
-		switch first {
-		case "", "index.html", "live", "admin", "account", "buckets", "keys", "key-activity", "login":
+		requestPath := r.URL.EscapedPath()
+		var name string
+		switch {
+		case loginPath != "" && requestPath == loginPath:
 			name = "index.html"
-		case "assets":
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("X-Robots-Tag", "noindex")
+		case requestPath == "/", requestPath == "/demo", strings.HasPrefix(requestPath, "/demo/"),
+			requestPath == "/live", strings.HasPrefix(requestPath, "/live/"):
+			name = "index.html"
+			w.Header().Set("Cache-Control", "no-cache")
+		case strings.HasPrefix(requestPath, "/assets/"):
+			name = strings.TrimPrefix(r.URL.Path, "/")
 			if !fs.ValidPath(name) {
 				http.NotFound(w, r)
 				return
@@ -80,9 +101,6 @@ func frontend(root *os.Root) http.Handler {
 		if err != nil || !info.Mode().IsRegular() {
 			http.NotFound(w, r)
 			return
-		}
-		if name == "index.html" {
-			w.Header().Set("Cache-Control", "no-cache")
 		}
 		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	})

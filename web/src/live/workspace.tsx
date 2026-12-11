@@ -7,7 +7,6 @@ import {
   KeyRound,
   LogOut,
   RefreshCw,
-  ShieldCheck,
   Users,
   Activity,
   ChartNoAxesCombined,
@@ -18,7 +17,7 @@ import {
   ScanLine,
   Settings2,
 } from "lucide-react";
-import { Field, Form, Notice, PageHeader } from "../components";
+import { Notice, PageHeader } from "../components";
 import logo from "../../../docs/assets/steward-icon.svg?url";
 import {
   api,
@@ -75,92 +74,33 @@ export function LiveWorkspace() {
       <ServerConsole key={user.id} user={user} logout={() => setUser(null)} />
     );
   return (
-    <div className="login-page">
+    <main className="login-page">
       <div className="login-brand">
         <img src={logo} alt="Steward" />
         <h1>Steward</h1>
         <p>文件存储与治理平台</p>
       </div>
-      {user === null ? (
-        <ServerLogin onLogin={setUser} />
-      ) : (
-        <section className="login-card">
-          <h2>服务端工作空间</h2>
-          {error ? (
-            <>
-              <p role="alert">{error}</p>
-              <button
-                onClick={() => {
-                  setError("");
-                  reload(revision + 1);
-                }}
-              >
-                重新连接
-              </button>
-            </>
-          ) : (
-            <p role="status">正在连接服务…</p>
-          )}
-        </section>
-      )}
-      <p className="login-footer">
-        <Link to="/">进入 v0.1.0 交互原型</Link>
-      </p>
-    </div>
-  );
-}
-function ServerLogin({ onLogin }: { onLogin: (user: ServerUser) => void }) {
-  const action = useAction();
-  return (
-    <section className="login-card">
-      <span className="login-eyebrow">
-        <ShieldCheck size={16} />
-        服务端工作空间
-      </span>
-      <h2>登录 Steward</h2>
-      <p>使用服务器账户密码和身份验证器登录。</p>
-      <Form
-        onSubmit={(data) =>
-          void action.run(async () => {
-            await api("/auth/login", "POST", {
-              email: String(data.get("email")).trim(),
-              password: data.get("password"),
-              otp: data.get("otp"),
-            });
-            onLogin((await api<{ user: ServerUser }>("/auth/me")).user);
-          })
-        }
-      >
-        <Field label="邮箱">
-          <input type="email" name="email" autoComplete="username" required />
-        </Field>
-        <Field label="密码">
-          <input
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            required
-          />
-        </Field>
-        <Field label="动态验证码或恢复码">
-          <input
-            name="otp"
-            autoComplete="one-time-code"
-            pattern="([0-9]{6}|[Rr][Cc]\x2d[A-Za-z2-7]{16})"
-            maxLength={19}
-            required
-          />
-        </Field>
-        {action.error && (
-          <p role="alert" className="inline-error">
-            {action.error}
-          </p>
+      <section className="login-card">
+        <h2>服务端工作空间</h2>
+        {user === null ? (
+          <p>请从分配给你的登录地址进入工作空间。</p>
+        ) : error ? (
+          <>
+            <p role="alert">{error}</p>
+            <button
+              onClick={() => {
+                setError("");
+                reload((value) => value + 1);
+              }}
+            >
+              重新连接
+            </button>
+          </>
+        ) : (
+          <p role="status">正在连接服务…</p>
         )}
-        <button className="primary" disabled={action.busy}>
-          {action.busy ? "正在登录…" : "登录"}
-        </button>
-      </Form>
-    </section>
+      </section>
+    </main>
   );
 }
 export interface LiveProps {
@@ -329,9 +269,9 @@ function ServerConsole({
               </nav>
             </>
           )}
-          <Link className="live-prototype" to="/">
+          <a className="live-prototype" href="/demo/">
             返回交互原型
-          </Link>
+          </a>
         </aside>
         <main>
           <div className="live-breadcrumb">

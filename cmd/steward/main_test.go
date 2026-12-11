@@ -168,18 +168,71 @@ func TestInitLockAndStaticFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
+	const token = "0123456789abcdef0123456789abcdef"
+	loginPath, err := configuredLoginPath(token)
+	if err != nil || loginPath != "/login/"+token {
+		t.Fatalf("configured login path = %q, %v", loginPath, err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", frontend(root, loginPath))
+	handler := acceptHosts(mux, "", nil)
 	for _, test := range []struct {
+		method string
 		path   string
 		status int
 	}{
-		{"/live", 200}, {"/live/keys", 200}, {"/admin/overview", 200}, {"/assets/app.js", 200},
-		{"/api/missing", 404}, {"/accounts.json", 404}, {"/assets/private", 404}, {"/assets/", 404},
+		{http.MethodGet, "/", 200},
+		{http.MethodGet, "/demo", 200},
+		{http.MethodGet, "/demo/", 200},
+		{http.MethodGet, "/demo/admin/overview", 200},
+		{http.MethodGet, "/live", 200},
+		{http.MethodGet, "/live/keys", 200},
+		{http.MethodGet, "/assets/app.js", 200},
+		{http.MethodGet, loginPath, 200},
+		{http.MethodHead, loginPath, 200},
+		{http.MethodPost, loginPath, 404},
+		{http.MethodGet, "/login", 404},
+		{http.MethodGet, "/login/00000000000000000000000000000000", 404},
+		{http.MethodGet, loginPath + "/", 404},
+		{http.MethodGet, loginPath + "/child", 404},
+		{http.MethodGet, "/login/%30" + token[1:], 404},
+		{http.MethodGet, "/login%2F" + token, 404},
+		{http.MethodGet, "/admin/overview", 404},
+		{http.MethodGet, "/index.html", 404},
+		{http.MethodGet, "/api/missing", 404},
+		{http.MethodGet, "/accounts.json", 404},
+		{http.MethodGet, "/assets/private", 404},
+		{http.MethodGet, "/assets/", 404},
 	} {
-		r := httptest.NewRequest("GET", test.path, nil)
+		r := httptest.NewRequest(test.method, "http://localhost"+test.path, nil)
 		w := httptest.NewRecorder()
-		frontend(root).ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 		if w.Code != test.status {
-			t.Fatalf("%s: got %d want %d", test.path, w.Code, test.status)
+			t.Errorf("%s %s: got %d want %d", test.method, test.path, w.Code, test.status)
+		}
+		if test.path == loginPath && test.status == 200 {
+			if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("X-Robots-Tag") != "noindex" {
+				t.Errorf("login response headers = %v", w.Header())
+			}
+		}
+		if strings.Contains(w.Body.String(), token) {
+			t.Errorf("%s %s exposed the configured token in the response", test.method, test.path)
+		}
+	}
+	w := httptest.NewRecorder()
+	frontend(root, "").ServeHTTP(w, httptest.NewRequest(http.MethodGet, loginPath, nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("login with no configured token: got %d want 404", w.Code)
+	}
+}
+
+func TestConfiguredLoginPath(t *testing.T) {
+	if path, err := configuredLoginPath(""); path != "" || err != nil {
+		t.Fatalf("disabled login path = %q, %v", path, err)
+	}
+	for _, invalid := range []string{"short-token", "0123456789ABCDEF0123456789ABCDEF", strings.Repeat("a", 32) + "\n"} {
+		if _, err := configuredLoginPath(invalid); err == nil || strings.Contains(err.Error(), invalid) {
+			t.Error("invalid login token should produce an error without printing its value")
 		}
 	}
 }

@@ -66,6 +66,7 @@ jobs:
           STEWARD_ADMIN_EMAIL: admin@example.test
           POSTGRES_PASSWORD: steward-ci-postgres
           REDIS_PASSWORD: steward-ci-redis
+          STEWARD_LOGIN_TOKEN: 'fedcba9876543210fedcba9876543210'
         run: |
           cleanup() {
             if [ "$?" -ne 0 ]; then
@@ -81,7 +82,14 @@ jobs:
           docker compose logs --no-color steward | grep -F '初始密码：' > /dev/null
           docker compose logs --no-color steward | grep -F '身份验证器设置密钥' > /dev/null
           docker compose logs --no-color steward | grep -F '当前 OTP 验证码：' > /dev/null
-          curl --fail --silent --show-error http://127.0.0.1:8080/live > /dev/null
+          for route in / /demo/ /demo/buckets /live "/login/$STEWARD_LOGIN_TOKEN"; do
+            curl --fail --silent --show-error "http://127.0.0.1:8080$route" > /dev/null
+          done
+          for route in /login /login/00000000000000000000000000000000 /admin/overview; do
+            page_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              "http://127.0.0.1:8080$route")
+            test "$page_status" = 404
+          done
           auth_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             http://127.0.0.1:8080/api/v1/auth/me)
           test "$auth_status" = 401

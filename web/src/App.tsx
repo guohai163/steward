@@ -359,12 +359,6 @@ function Shell() {
             <span className="status-dot" />
             <span>Steward 文件治理平台</span>
           </div>
-          <div className="sidebar-workspace-link">
-            <Link to="/live" title="服务端工作空间">
-              <HardDrive size={17} />
-              <span>服务端工作空间</span>
-            </Link>
-          </div>
           <button onClick={() => setHelp(true)}>
             <CircleHelp size={18} />
             <span>帮助与说明</span>
@@ -402,7 +396,6 @@ function Shell() {
             <p>
               数据仅保存在当前浏览器。存储连接、文件下载、TOTP、核查服务和邮件发送均为模拟流程。
             </p>
-            <p>后续将接入 Go 后端，实现真实存储与安全验证。</p>
           </div>
           <div className="modal-footer">
             <button onClick={() => setHelp(false)}>知道了</button>

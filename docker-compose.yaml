@@ -8,6 +8,7 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中配置 POSTGRES_PASSWORD}
       STEWARD_ADMIN_EMAIL: ${STEWARD_ADMIN_EMAIL:-}
       STEWARD_PUBLIC_ORIGIN: ${STEWARD_PUBLIC_ORIGIN:-}
+      STEWARD_LOGIN_TOKEN: ${STEWARD_LOGIN_TOKEN:-}
       STEWARD_TRUSTED_PROXY_IP: ${STEWARD_TRUSTED_PROXY_IP:-}
       STEWARD_STORAGE_ROOTS: ${STEWARD_STORAGE_ROOTS:-}
     ports:
@@ -18,7 +19,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/live"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 10s
       timeout: 3s
       retries: 5
