@@ -1,5 +1,14 @@
-import { useEffect, useState } from "react";
-import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import {
+  Link,
+  matchPath,
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import {
   Database,
   FileClock,
@@ -15,7 +24,8 @@ import {
   Server,
   Sparkles,
   ScanLine,
-  Settings2,
+  ChevronDown,
+  HardDrive,
 } from "lucide-react";
 import { Notice, PageHeader } from "../components";
 import logo from "../../../docs/assets/steward-icon.svg?url";
@@ -110,6 +120,15 @@ export interface LiveProps {
   refresh: () => void;
   user: ServerUser;
 }
+
+const userMenus = [
+  { path: "buckets", label: "存储桶", icon: Folder },
+  { path: "keys", label: "访问 Key", icon: KeyRound },
+  { path: "transfer", label: "文件传输", icon: Database },
+  { path: "audits", label: "操作记录", icon: FileClock },
+  { path: "account", label: "账户安全", icon: Fingerprint },
+];
+
 function ServerConsole({
   user,
   logout,
@@ -117,6 +136,7 @@ function ServerConsole({
   user: ServerUser;
   logout: () => void;
 }) {
+  const { pathname } = useLocation();
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision((v) => v + 1);
   const buckets = useResource<{ buckets: ServerBucket[] }>(
@@ -206,6 +226,13 @@ function ServerConsole({
       permissions.includes(item.permission) ||
       (item.permission === "users" && permissions.includes("groups")),
   );
+  const matchesPage = (item: { path: string }) =>
+    matchPath({ path: "/live/" + item.path, end: false }, pathname);
+  const adminPage = adminMenus.find(matchesPage);
+  const currentPage = adminPage ?? userMenus.find(matchesPage);
+  const spaceName = adminPage ? "管理控制台" : "用户工作空间";
+  const adminHome = adminMenus.length ? "/live/" + adminMenus[0].path : undefined;
+  const loadingGrants = !grants.data && !grants.error;
   return (
     <div className="live-shell">
       <header className="live-header">
@@ -229,53 +256,22 @@ function ServerConsole({
         </button>
       </header>
       <div className="live-layout">
-        <aside>
-          <div className="live-nav-label">用户工作空间</div>
-          <nav aria-label="用户工作空间">
-            <NavLink end to="/live/buckets">
-              <Folder size={17} />
-              存储桶
-            </NavLink>
-            <NavLink to="/live/keys">
-              <KeyRound size={17} />
-              访问 Key
-            </NavLink>
-            <NavLink to="/live/transfer">
-              <Database size={17} />
-              文件传输
-            </NavLink>
-            <NavLink to="/live/audits">
-              <FileClock size={17} />
-              操作记录
-            </NavLink>
-            <NavLink to="/live/account">
-              <Fingerprint size={17} />
-              账户安全
-            </NavLink>
-          </nav>
-          {adminMenus.length > 0 && (
-            <>
-              <div className="live-nav-label">
-                <Settings2 size={13} />
-                管理空间
-              </div>
-              <nav aria-label="管理空间">
-                {adminMenus.map((item) => (
-                  <NavLink key={item.path} to={"/live/" + item.path}>
-                    <item.icon size={17} />
-                    {item.label}
-                  </NavLink>
-                ))}
-              </nav>
-            </>
-          )}
-          <a className="live-prototype" href="/demo/">
-            返回交互原型
-          </a>
-        </aside>
+        {loadingGrants ? (
+          <aside className="sidebar live-sidebar" aria-busy="true" />
+        ) : (
+          <WorkspaceSidebar
+            admin={Boolean(adminPage)}
+            adminHome={adminHome}
+            items={adminPage ? adminMenus : userMenus}
+            currentPath={currentPage?.path}
+          />
+        )}
         <main>
           <div className="live-breadcrumb">
-            <span>Steward / 服务端工作空间</span>
+            <span>
+              {loadingGrants ? "服务端工作空间" : spaceName}
+              {!loadingGrants && currentPage && " / " + currentPage.label}
+            </span>
             <button onClick={refresh}>
               <RefreshCw size={13} />
               刷新
@@ -285,7 +281,16 @@ function ServerConsole({
           {buckets.error && <Notice warning>{buckets.error}</Notice>}
           {grants.error && <Notice warning>{grants.error}</Notice>}
           <Routes>
-            <Route index element={<Navigate replace to="buckets" />} />
+            <Route
+              index
+              element={
+                loadingGrants ? (
+                  <PageHeader title="正在加载权限…" />
+                ) : (
+                  <Navigate replace to={adminHome ?? "/live/buckets"} />
+                )
+              }
+            />
             <Route
               path="buckets"
               element={
@@ -313,11 +318,7 @@ function ServerConsole({
               path="*"
               element={
                 <PageHeader
-                  title={
-                    !grants.data && !grants.error
-                      ? "正在加载权限…"
-                      : "页面不可访问"
-                  }
+                  title={loadingGrants ? "正在加载权限…" : "页面不可访问"}
                 >
                   <Link to="/live/buckets">返回存储桶</Link>
                 </PageHeader>
@@ -327,5 +328,76 @@ function ServerConsole({
         </main>
       </div>
     </div>
+  );
+}
+
+function WorkspaceSidebar({
+  admin,
+  adminHome,
+  items,
+  currentPath,
+}: {
+  admin: boolean;
+  adminHome?: string;
+  items: typeof userMenus;
+  currentPath?: string;
+}) {
+  const navigate = useNavigate();
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+    const link = nav.querySelector<HTMLAnchorElement>('[aria-current="page"]');
+    if (!link) return;
+    const item = link.getBoundingClientRect();
+    const viewport = nav.getBoundingClientRect();
+    if (item.left < viewport.left) {
+      nav.scrollLeft += item.left - viewport.left;
+    } else if (item.right > viewport.right) {
+      nav.scrollLeft += item.right - viewport.right;
+    }
+  }, [currentPath]);
+  return (
+    <aside className="sidebar live-sidebar">
+      <div className="workspace-switch">
+        {adminHome ? (
+          <label>
+            <span className="workspace-icon">
+              <HardDrive size={17} />
+            </span>
+            <select
+              aria-label="切换工作区"
+              value={admin ? "admin" : "user"}
+              onChange={(event) =>
+                navigate(event.target.value === "admin" ? adminHome : "/live/buckets")
+              }
+            >
+              <option value="user">用户工作空间</option>
+              <option value="admin">管理控制台</option>
+            </select>
+            <ChevronDown size={14} />
+          </label>
+        ) : (
+          <div className="live-single-workspace">
+            <span className="workspace-icon">
+              <HardDrive size={17} />
+            </span>
+            <strong>用户工作空间</strong>
+          </div>
+        )}
+      </div>
+      <div className="nav-label">{admin ? "平台管理" : "我的工作空间"}</div>
+      <nav ref={navRef} aria-label={admin ? "管理控制台" : "用户工作空间"}>
+        {items.map((item) => (
+          <NavLink key={item.path} to={"/live/" + item.path}>
+            <item.icon size={18} />
+            <span>{item.label}</span>
+          </NavLink>
+        ))}
+      </nav>
+      <a className="live-prototype" href="/demo/">
+        返回交互原型
+      </a>
+    </aside>
   );
 }
